@@ -13,7 +13,8 @@ import { LengthStep } from './steps/LengthStep'
 import { MyVoiceStep } from './steps/MyVoiceStep'
 import { ScriptStep } from './steps/ScriptStep'
 import { StartScreen } from './steps/StartScreen'
-import { AiVoiceStep, SoundStep, VoiceSourceStep } from './steps/VoiceStep'
+import { SoundStep } from './steps/SoundStep'
+import { AiVoiceStep, VoiceSourceStep } from './steps/VoiceStep'
 
 function Layout() {
   const { pathname } = useLocation()

@@ -6,6 +6,7 @@ import { Banner, Button, CodeWindow, ProgressBar, Segmented } from '../component
 import { downloadProject } from '../lib/projectFile'
 import { formatDuration, slugFirstWords } from '../lib/time'
 import { useCatalog } from '../state/catalog'
+import { deliveryName } from '../lib/delivery'
 import { toProject, useDraft, voiceKey } from '../state/project'
 import type { Draft } from '../state/project'
 import { useSession } from '../state/session'
@@ -133,6 +134,7 @@ export function ExportStep() {
     { label: 'Script', value: words ? `${words} words` : 'Not written yet', to: '/script', missing: !words },
     { label: 'Length', value: draft.targetSeconds ? `Exactly ${formatDuration(draft.targetSeconds)}` : 'Natural length', to: '/length' },
     { label: 'Voice', value: voiceName, to: '/voice' },
+    { label: 'Delivery', value: deliveryName(draft.energy) + (draft.targetSeconds ? ' · Auto timing' : ' · ' + draft.speed.toFixed(2) + '×'), to: '/voice/sound' },
     { label: 'Captions', value: fontName ? `${styleName}, in ${fontName}` : styleName, to: '/captions' },
     { label: 'Shape', value: fmt?.name ?? draft.format, to: '/captions' },
     ...(isAudio ? [] : [{ label: 'Background', value: backgroundName, to: '/captions' }]),

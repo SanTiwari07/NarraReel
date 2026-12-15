@@ -2,14 +2,14 @@
   <img src="docs/assets/narrareel-logo-800.png" alt="NarraReel logo" width="96">
 </p>
 
-<h1 align="center">NarraReel</h1>
+<h1 align="center">NarraReel 2.0</h1>
 
 <h3 align="center">Your script. Your voice. Captions people watch to the end.</h3>
 
 <p align="center">
   Turn a script you wrote into a finished Reel, Short or YouTube video, narrated in a free AI voice or <b>your own
   cloned voice</b>, cut to <b>the exact second</b>, with <b>word-by-word animated captions</b>.<br>
-  Runs on your computer. No account. No API key. No watermark.
+  Local editor, online or offline voices. No account or API key required.
 </p>
 
 <p align="center">
@@ -22,6 +22,8 @@
 </p>
 
 <p align="center">
+  <a href="#voice-studio">Voice Studio</a> ·
+  <a href="#ai-agents-and-automation">AI agents</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-narrareel">Features</a> ·
   <a href="#caption-styles">Caption styles</a> ·
@@ -72,14 +74,30 @@ your computer.</pre>
 <p align="center"><sub>The clip on the right was made by NarraReel from the text on the left. Nothing was edited by hand.</sub></p>
 
 <p align="center">
-  <a href="#quick-start"><b>Get started in 3 commands</b></a>
+  <a href="#quick-start"><b>Get started</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/SanTiwari07/NarraReel/stargazers"><b>Star the project</b></a>
 </p>
 
 ---
 
+<a id="voice-studio"></a>
+## What's new in NarraReel 2.0
+
+**Voice Studio** lets you compare two deliveries before rendering the whole video. Open **Voice → My own voice** or choose a ready-made voice, then select **Open voice studio**.
+
+1. Play your original recording if you selected a personal profile.
+2. Start with **Low** at **1×** and generate a preview of the opening lines.
+3. Switch to **Neutral**, generate a second take and play them side by side. Choose **Use settings** on the take you prefer.
+4. Review the delivery on the export screen. With a fixed target, the final timing adjustment happens during export.
+
+Low, Calm, Neutral, Normal and Hype are shortcuts for the energy control. You can also adjust energy continuously. The last two previews stay in the studio until you clear them or leave the step. The selected settings follow the project. Existing projects keep their saved values. The engine can still cache synthesized sentences locally.
+
+[Version 2.0.0 source](https://github.com/SanTiwari07/NarraReel/tree/release-2.0.0) · [Agent workflow](#ai-agents-and-automation) · [Voice setup](docs/voice-cloning.md)
+
 ## Screenshots
+
+These images show the earlier interface. In 2.0, open Voice Studio from the Voice step to compare takes.
 
 <p align="center">
   <img src="docs/assets/screenshot-home.png" alt="NarraReel start screen" width="720">
@@ -104,9 +122,8 @@ already wrote**. It does not generate your content for you.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>Your voice, with energy</h3>
-      Record 30 seconds and narrate everything in your own cloned voice. Then set the delivery anywhere from
-      <i>calm</i> to <i>hype</i>. Prefer not to clone? Pick from free online voices or offline ones.
+      <h3>Compare voices and delivery</h3>
+      Choose your own recording or a ready-made voice. Check delivery against your original, then compare two settings on the same opening lines.
     </td>
     <td width="50%" valign="top">
       <h3>Exact length, to the second</h3>
@@ -118,13 +135,12 @@ already wrote**. It does not generate your content for you.
   <tr>
     <td width="50%" valign="top">
       <h3>Captions that keep people watching</h3>
-      Each word is highlighted at the moment it is spoken, using the voice engine's own word timings.
+      Highlight words with native, aligned or estimated timing.
       10 presets, 19 bundled fonts, a live preview, and a transparent overlay export for your editor.
     </td>
     <td width="50%" valign="top">
       <h3>Open and local</h3>
-      MIT code, models you can use commercially, fonts you are allowed to ship. Works fully offline after one model
-      download. Nothing is uploaded, and there is no "Made with" stamp on your videos.
+      NarraReel code is MIT licensed. Model and dependency terms vary. Edge sends text to an online service. For private scripts, prepare a local voice engine and its models first.
     </td>
   </tr>
 </table>
@@ -134,17 +150,33 @@ already wrote**. It does not generate your content for you.
 <a id="quick-start"></a>
 ## Quick start
 
-You need **Python 3.10+** and **[ffmpeg](https://ffmpeg.org/)** with libass.
+Install **Python 3.10+**, **Node.js 22** for building the web app, and **[FFmpeg](https://ffmpeg.org/)** with libass. Use Python 3.12 for the examples below.
 
-```bash
+```sh
 git clone https://github.com/SanTiwari07/NarraReel.git
 cd NarraReel
-pip install -e ".[server]"
-narrareel doctor          # checks ffmpeg, voices and disk space
-narrareel serve --open    # opens the web app in your browser
 ```
 
-That's it: write your script, pick a length, voice and caption style, then click **Make video**.
+**Windows PowerShell** — the launcher creates the local environment and builds the web app on first use.
+
+```powershell
+.\start.ps1
+```
+
+After updating an existing checkout, stop the app and run `.\start.ps1 -Rebuild` once to refresh the web interface. Reuse your existing voice storage folder.
+
+**macOS or Linux** — from the checkout, build the browser assets before starting the local server.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[server]"
+(cd frontend && npm ci && npm run build:wheel)
+python -m narrareel doctor
+python -m narrareel serve --open
+```
+
+Open [the local app](http://127.0.0.1:8765/) if the browser doesn't appear. For CLI-only use, install the Python package in an activated environment with `python -m pip install -e .` and skip the frontend build. Optional voice engines and alignment require their own extras below.
 
 Stuck at any step? [Open an issue](https://github.com/SanTiwari07/NarraReel/issues/new/choose) and tell us where.
 Unclear setup instructions count as bugs, and we fix them.
@@ -177,7 +209,7 @@ Unclear setup instructions count as bugs, and we fix them.
 
 ```bash
 docker build -f docker/Dockerfile -t narrareel .
-docker run -p 8765:8765 -v narrareel-data:/data narrareel     # open the link it prints
+docker run -p 127.0.0.1:8765:8765 -v narrareel-data:/data narrareel     # open the link it prints
 ```
 
 </details>
@@ -202,11 +234,11 @@ Released packages will include the built app already.
 | | Step | What you do |
 |:-:|---|---|
 | **1** | **Script** | Write, paste or drop a `.txt`/`.md`. You get a live word count, estimated length, and warnings for numbers, URLs and very long sentences. Pick a length (15 s to 10 min, or type `6m`). If the script doesn't fit, choose a fix: change the script (with the exact number of words to cut or add), speak faster or slower with adjusted pauses, or change the speed only. Each option tells you how natural it will sound. |
-| **2** | **Voice** | Ready-made voices with samples, or your own cloned voice. Set the energy (calm, normal, hype) and speed, and preview your first lines. |
+| **2** | **Voice** | Ready-made voices with samples, or your own cloned voice. Open Voice Studio, compare two previews, and keep your preferred energy and speed. |
 | **3** | **Captions** | Choose where you'll post it (Reels, YouTube, square, 4:5) and a caption style. Optionally change the font, colours, position and background (colour, picture, video loop or see-through). |
 | **4** | **Make video** | Check your choices and make it. You get MP4, or WebM / ProRes with transparency, plus the voiceover (MP3, WAV), subtitles (SRT, styled ASS), per-word timings (JSON) and a project file. Restyling later reuses the voiceover, so it's instant. |
 
-> **What you see is what you export.** The preview next to every step is drawn by the same renderer as the final video.
+> **What you see is what you export.** The caption preview uses the same renderer as the final video.
 
 ---
 
@@ -246,7 +278,7 @@ settings that work well for each one.
 <a id="command-line"></a>
 ## Command line
 
-Everything the web app does, you can script too:
+Run these commands in the environment where you installed NarraReel.
 
 ```bash
 narrareel analyze script.txt --target 6m                # how long is it, and how do I fit 6:00?
@@ -269,6 +301,53 @@ narrareel styles                                        # also: fonts, formats
 Every command has `--help`, and most take `--json` for automation.
 
 </details>
+
+---
+
+## AI agents and automation
+
+An agent with permission to run local commands can use the Python CLI from Codex, Claude Code, Antigravity or another terminal. A browser and a running web server are optional. Run commands from the checkout using the same Python environment, OS account and storage folder as the app. On Windows you can replace `python` below with `.\venv\Scripts\python.exe`.
+
+### Give your agent a task
+
+> Use my approved local NarraReel profile to narrate script.txt in about 45 seconds. Keep the delivery conversational. Check the timing plan first. Use a fresh output directory. Return the WAV and word-timing paths, actual duration and any timing warning. If the profile is missing or ambiguous, stop and ask me. Keep the recording, generated audio and script local.
+
+### Discover, plan and generate
+
+First, the speaker should enroll their own voice in **Voice → My own voice** and complete the consent step. Install the [cloning extra](docs/voice-cloning.md) in the environment that will run the command. Prepare the model before unattended use. The first load can download several gigabytes. An agent must never assume consent, enroll another person or fall back to an online voice without permission.
+
+```sh
+python -m narrareel doctor --json
+python -m narrareel voices --engine chatterbox --json
+```
+
+Use the exact approved `ref` from the second command. Replace the example `chatterbox:my-voice` below. Use a UTF-8 script file and choose a new private folder for each run.
+
+```sh
+python -m narrareel analyze script.txt --voice chatterbox:my-voice --target 45s --json
+python -m narrareel speak script.txt --voice chatterbox:my-voice --energy 0 --target 45s --timing auto --output ./temp/take-01 --json
+```
+
+Review the plan before synthesis. For natural pacing without a duration target, replace `--target 45s` with `--speed 1` on the **speak** command. Combining both flags is invalid. The UI's Low preset sends `--energy 0`, Neutral uses roughly `0.333333`, Normal uses `0.5` and Hype uses `0.85`. Engines respond differently to these values.
+
+### Check the result
+
+- Check the process exit code first. On failure, read stderr, address the reported issue and avoid blindly submitting the same job again.
+- Read `duration`, `target_met`, `note` and `folder` from the synthesis result. A requested duration can be missed. Report the actual duration and any warning.
+- Confirm the expected files exist and are nonempty. The JSON summary's `words` field is a count. The individual entries are in `words.json`.
+
+| Output | How an agent can use it |
+|---|---|
+| `voice.wav` | Master narration for a video timeline or editor |
+| `words.json` | Word text, start and end in seconds, and timing source (`native`, `aligned` or `estimated`) |
+| `captions.srt` | Importable subtitles |
+| `voice.mp3` | Compact listening copy |
+
+For a captioned vertical video, run `python -m narrareel make script.txt --voice chatterbox:my-voice --energy 0 --target 45s --format reels --style boxed -o ./temp/reel-01.mp4 --json`. To reuse the exact narration in another editor, import the WAV and timing files instead of synthesizing again.
+
+**Privacy.** Keep media, transcripts, consent records and diagnostic output out of commits and remote prompts. The default Edge voice uses an online service. Choose a local engine explicitly for private text. If an agent is cloud-backed, review what its terminal and file tools may send to its provider.
+
+**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. The supported engines are Chatterbox, Edge and Kokoro. Qwen3-TTS, VoxCPM2 and MOSS Nano remain evaluation candidates.
 
 ---
 
@@ -324,7 +403,7 @@ than we are.</sub>
 
 ## Responsible use
 
-Clone only your own voice, or a voice you have explicit permission to use. NarraReel asks every time and records
+Clone only your own voice, or a voice you have explicit permission to use. NarraReel asks at enrollment and records
 the confirmation, keeps the model's inaudible watermark on, and has no "clone from a link" feature. Read
 [docs/voice-cloning.md](docs/voice-cloning.md). Many platforms require labelling AI-generated content, so check
 the current rules of the platform you post on.
@@ -340,7 +419,8 @@ the current rules of the platform you post on.
 - [x] Edge (online) and Kokoro (offline) voices
 - [x] Word timing: native, estimated, or aligned with Whisper
 - [x] 10 caption presets, 19 fonts, 4 video formats plus audio-only, transparent export
-- [x] Web app and CLI
+- [x] Voice Studio with reference playback, two-take comparison and delivery settings
+- [x] Local web app and CLI with JSON output for automation
 - [x] Voice-cloning flow and engine (verified with a stand-in model in tests; [try it with your own recording](docs/voice-cloning.md) and tell us how it sounds)
 - [x] Hindi voices and fonts, Tamil detection
 
@@ -351,7 +431,7 @@ the current rules of the platform you post on.
 - [ ] More languages, including first-class Hinglish tooling
 - [ ] Background music with automatic ducking
 
-The full plan and decisions live in [WHAT_TO_DO.md](WHAT_TO_DO.md).
+See the [original implementation plan](WHAT_TO_DO.md) for historical design notes.
 
 ---
 

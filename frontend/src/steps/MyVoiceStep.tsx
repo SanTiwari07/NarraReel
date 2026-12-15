@@ -121,7 +121,7 @@ export function MyVoiceStep() {
   const [folderAsking, setFolderAsking] = useState(false)
 
   const rec = useRecorder()
-  const [tone, setTone] = useState<Tone>('energetic')
+  const [tone, setTone] = useState<Tone>('calm')
   const [guided, setGuided] = useState<Record<string, string>>({})
   const [report, setReport] = useState<QualityReport | null>(null)
   const [checking, setChecking] = useState(false)
@@ -391,8 +391,7 @@ export function MyVoiceStep() {
         <header className="step-head">
           <h1 className="display">Read this aloud</h1>
           <p className="lede">
-            Read it the way you want your videos to sound, in a quiet room. It takes about 20 seconds. The recording
-            stays on this computer.
+            Speak to one friend in your usual accent. Leave your natural pauses in. Record about 20 seconds in a quiet room, without music or filters. Your recording stays on this computer.
           </p>
         </header>
         <InstallProgress />

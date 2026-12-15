@@ -1,0 +1,80 @@
+.brand__version {
+  color: var(--color-primary);
+  font: 600 var(--text-caption-up) var(--font-mono);
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-xs);
+  padding: 0.125rem var(--space-xxs);
+}
+.studio__row, .studio__reference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.studio__row > div { min-width: 0; }
+.studio__caption {
+  display: block;
+  color: var(--color-body);
+  font: 500 var(--text-caption-up) var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  margin-bottom: var(--space-xxs);
+}
+.studio audio {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem;
+}
+.studio__reference audio { flex: 1 1 16rem; }
+.studio__presets, .studio__takes {
+  display: grid;
+  gap: var(--space-xs);
+}
+.studio__presets { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.studio__presets button {
+  text-align: left;
+  padding: var(--space-sm) var(--space-xs);
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-on-dark);
+  font-size: var(--text-body-sm);
+  cursor: pointer;
+}
+.studio__presets button span {
+  display: block;
+  margin-top: var(--space-xxs);
+  font-size: var(--text-caption-up);
+  color: var(--color-body);
+}
+.studio__presets button:hover { border-color: var(--color-muted); }
+.studio__presets button[aria-pressed=true] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-disabled);
+  color: var(--color-primary);
+}
+.studio__script {
+  border-left: 2px solid var(--color-primary);
+  padding-left: var(--space-md);
+  overflow-wrap: anywhere;
+}
+.studio__script p { margin: 0; line-height: 1.55; color: var(--color-body-strong); }
+.studio__comparison { scroll-margin-bottom: calc(var(--bar-height) + var(--space-lg) + var(--safe-bottom)); }
+.studio__takes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.studio__take {
+  background: var(--color-surface-card);
+  border-radius: var(--radius-lg);
+  padding: var(--space-md);
+  min-width: 0;
+  font-size: var(--text-body-sm);
+}
+.studio__take .studio__row { min-height: var(--touch-target); }
+.studio__active { color: var(--color-primary); }
+.studio .listen .field__hint { flex: 1 1 14rem; }
+@media (max-width: 46rem) {
+  .studio__presets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr)); }
+  .brand__version { display: none; }
+}

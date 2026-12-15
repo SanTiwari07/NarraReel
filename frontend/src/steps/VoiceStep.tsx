@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, voiceSampleUrl, watchJob } from '../api/client'
-import type { Quality, Voice } from '../api/types'
-import { Button, CodeWindow, ProgressBar, QualityBadge, Segmented, Slider } from '../components/ui'
-import { formatDuration, speedQuality } from '../lib/time'
+import type { Voice } from '../api/types'
+import { Button, CodeWindow, ProgressBar, Segmented } from '../components/ui'
 import { useCatalog } from '../state/catalog'
 import { useDraft } from '../state/project'
 import { useScriptInfo } from '../state/scriptInfo'
@@ -31,14 +30,6 @@ const LANGUAGE_NAMES: Record<string, string> = {
   ur: 'Urdu',
   gu: 'Gujarati',
 }
-
-const ENERGY = [
-  { id: 'calm', label: 'Calm', value: 0.2 },
-  { id: 'normal', label: 'Normal', value: 0.5 },
-  { id: 'hype', label: 'Hype', value: 0.85 },
-] as const
-
-const energyId = (v: number) => (v < 0.35 ? 'calm' : v > 0.65 ? 'hype' : 'normal')
 
 const PAGE = 24
 
@@ -222,7 +213,7 @@ export function VoiceSourceStep() {
             <WaveIcon />
           </span>
           <span className="source-card__title">An AI voice</span>
-          <span className="source-card__text">Hundreds of free voices in many languages, ready right now.</span>
+          <span className="source-card__text">Browse online voices or use an installed offline voice.</span>
           {!own && current && <span className="source-card__now">Chosen: {shortName(current.name)}</span>}
         </button>
         <button
@@ -238,7 +229,7 @@ export function VoiceSourceStep() {
           <span className="source-card__text">
             {health?.demo
               ? 'Not available in the public demo. Install NarraReel to use it.'
-              : 'Read one short paragraph aloud, once. Every video then speaks like you.'}
+              : 'Use a saved profile or record a short sample. Compare the preview with your recording.'}
           </span>
           {own && current && <span className="source-card__now">Chosen: {current.name}</span>}
         </button>
@@ -365,114 +356,6 @@ export function AiVoiceStep() {
         </div>
       )}
       <OfflineVoices />
-    </div>
-  )
-}
-
-/** Last question of the voice step: how lively and how fast, then hear it. */
-export function SoundStep() {
-  const { voice, speed, energy, script, targetSeconds, patch } = useDraft()
-  const voices = useCatalog((s) => s.voices)
-  const health = useCatalog((s) => s.health)
-  const toast = useSession((s) => s.toast)
-  const [previewing, setPreviewing] = useState(false)
-  const audio = useRef<HTMLAudioElement | null>(null)
-  useEffect(() => () => audio.current?.pause(), [])
-
-  const preview = async () => {
-    audio.current?.pause()
-    setPreviewing(true)
-    try {
-      const blob = await api.voicePreview(script.trim() || 'Every great video starts with a simple idea.', {
-        engine: voice.engine,
-        voice_id: voice.voice_id,
-        speed,
-        energy,
-      })
-      const el = new Audio(URL.createObjectURL(blob))
-      audio.current = el
-      el.onended = () => URL.revokeObjectURL(el.src)
-      await el.play()
-    } catch (e) {
-      toast('error', e instanceof Error ? e.message : 'Could not make the preview.')
-    } finally {
-      setPreviewing(false)
-    }
-  }
-
-  const quality: Quality = speedQuality(speed)
-  const current = voices.find((v) => v.engine === voice.engine && v.id === voice.voice_id)
-  const own = voice.engine === 'chatterbox'
-
-  return (
-    <div className="step">
-      <header className="step-head">
-        <h1 className="display">How should it sound?</h1>
-        <p className="lede">
-          {current ? `${shortName(current.name)} reads your script. ` : ''}Set the mood, then press Listen to hear your
-          first lines.
-        </p>
-      </header>
-
-      <div className="card stack stack--lg">
-        <div className="sound-controls">
-          <div className="field">
-            <span className="field__label">Energy</span>
-            <Segmented
-              label="Energy"
-              value={energyId(energy)}
-              onChange={(id) => patch({ energy: ENERGY.find((e) => e.id === id)?.value ?? 0.5 })}
-              items={ENERGY.map((e) => ({ id: e.id, label: e.label }))}
-            />
-            <p className="field__hint">
-              {own
-                ? 'Your own voice follows this closely: Hype sounds clearly more excited.'
-                : 'A small change with AI voices. It makes a big difference with your own voice.'}
-            </p>
-          </div>
-
-          {targetSeconds ? (
-            <p className="note">
-              The speed is set for you, so the video lasts exactly {formatDuration(targetSeconds)}. To choose the speed
-              yourself, pick Natural length on the Length step.
-            </p>
-          ) : (
-            <div className="speed">
-              <Slider
-                label="Speed"
-                value={speed}
-                min={0.5}
-                max={2}
-                step={0.05}
-                onChange={(v) => patch({ speed: v })}
-                format={(v) => `${v.toFixed(2)}×`}
-              />
-              <div className="speed__quality">
-                <QualityBadge quality={quality} />
-                {speed !== 1 && (
-                  <button type="button" className="link-btn" onClick={() => patch({ speed: 1 })}>
-                    Reset to normal
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="listen">
-          <Button variant="primary" busy={previewing} onClick={preview} disabled={!health?.ffmpeg}>
-            {!previewing && <PlayIcon playing={false} />}
-            Listen
-          </Button>
-          <span className="field__hint">
-            {!health?.ffmpeg
-              ? 'Needs ffmpeg, which is not installed.'
-              : previewing && own
-                ? 'Your own voice takes a little longer to prepare.'
-                : 'Reads the start of your script with these settings.'}
-          </span>
-        </div>
-      </div>
     </div>
   )
 }

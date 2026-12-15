@@ -13,3 +13,23 @@ docs
 *.mp3
 .pytest_cache
 .ruff_cache
+
+# Keep workstation-only profiles, listening exports and test runs out of builds.
+/Narrareel Model/
+/experiments/
+**/ratings-*.json
+**/*.narrareel-voice.zip
+**/*.narrareel.json
+**/.env*
+**/.narrareel
+**/voices/*/profile.json
+**/*.ckpt
+**/*.pt
+**/*.pth
+**/*.onnx
+**/*.safetensors
+**/*.flac
+**/*.m4a
+**/*.opus
+**/*.ogg
+**/*.weba

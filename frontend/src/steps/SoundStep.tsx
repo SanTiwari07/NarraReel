@@ -1,0 +1,154 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, customVoiceUrl } from '../api/client'
+import { Button, QualityBadge, Slider } from '../components/ui'
+import { deliveryName, deliveryPresets } from '../lib/delivery'
+import { formatDuration, speedQuality } from '../lib/time'
+import { useCatalog } from '../state/catalog'
+import { useDraft } from '../state/project'
+import { useSession } from '../state/session'
+
+type Take = { speed: number; energy: number; audio: Blob }
+
+function TakePlayer({ take, label }: { take: Take; label: string }) {
+  const player = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    const url = URL.createObjectURL(take.audio)
+    const element = player.current!
+    element.src = url
+    return () => {
+      element.removeAttribute('src')
+      URL.revokeObjectURL(url)
+    }
+  }, [take.audio])
+  return <audio ref={player} controls aria-label={label} />
+}
+
+export function SoundStep() {
+  const { script, voice } = useDraft()
+  // Only compare takes of the same text and speaker. Keep audio out of draft storage.
+  return <VoiceStudio key={JSON.stringify([script, voice])} />
+}
+
+function VoiceStudio() {
+  const { voice, speed, energy, script, targetSeconds, patch } = useDraft()
+  const voices = useCatalog((s) => s.voices)
+  const health = useCatalog((s) => s.health)
+  const toast = useSession((s) => s.toast)
+  const [takes, setTakes] = useState<Take[]>([])
+  const [busy, setBusy] = useState(false)
+  const comparison = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (takes.length) comparison.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [takes])
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  const own = voice.engine === 'chatterbox'
+  const current = voices.find((v) => v.engine === voice.engine && v.id === voice.voice_id)
+  const selected = (take: Take) => take.energy === energy && take.speed === speed
+  const ready = takes.some(selected)
+  const preview = async () => {
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(true)
+    try {
+      const audio = await api.voicePreview(script.trim(), { ...voice, speed, energy }, controller.signal)
+      if (!controller.signal.aborted) setTakes((previous) => [{ audio, speed, energy }, ...previous.slice(0, 1)])
+    } catch (e) {
+      if (!controller.signal.aborted) toast('error', e instanceof Error ? e.message : 'Preview failed. Please try again.')
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  return (
+    <div className="step studio" onPlayCapture={(event) => {
+      event.currentTarget.querySelectorAll('audio').forEach((a) => {
+        if (a !== event.target && !a.paused) a.pause()
+      })
+    }}>
+      <header className="step-head">
+        <h1 className="display">Voice studio</h1>
+        <p className="lede">Try two deliveries of your opening lines. Choose the settings you want to keep.</p>
+      </header>
+      <section className="card stack stack--lg" aria-label="Voice settings">
+        <div className="studio__row">
+          <div>
+            <div className="studio__caption">{own ? 'Personal voice · Local' : current?.offline ? 'Offline voice' : 'Online voice'}</div>
+            <strong>{current?.name ?? voice.voice_id}</strong>
+          </div>
+          <Link className="link-btn" to="/voice">Change voice</Link>
+        </div>
+        {own && <div className="studio__reference">
+          <span className="field__label">Your recording</span>
+          <audio controls preload="none" aria-label="Your original recording" src={customVoiceUrl(voice.voice_id, 'reference.mp3')} />
+        </div>}
+        <div className="field">
+          <span className="field__label">Delivery</span>
+          <div className="studio__presets" role="group" aria-label="Delivery">
+            {deliveryPresets.map(({ label, value, hint }) => (
+              <button type="button" key={label} aria-pressed={deliveryName(energy) === label}
+                onClick={() => patch({ energy: value })}>
+                <strong>{label}</strong><span>{hint}</span>
+              </button>
+            ))}
+          </div>
+          <p className="field__hint">{own
+            ? 'For everyday speech, try Low and Neutral at 1×. Energy also changes the audio processing.'
+            : 'The effect of energy varies by voice. Online voices send the preview text to the speech provider.'}</p>
+        </div>
+        <div className="sound-controls">
+          <Slider label="Energy" value={energy} min={0} max={1} step={0.01}
+            onChange={(v) => patch({ energy: v })} format={(v) => Math.round(v * 100) + '%'} />
+          {targetSeconds ? (
+            <div className="field">
+              <span className="field__label">Fit to {formatDuration(targetSeconds)}</span>
+              <p className="field__hint">Timing is fitted at export. The preview uses {speed.toFixed(2)}×.</p>
+              <Link className="link-btn" to="/length">Change length</Link>
+            </div>
+          ) : (
+            <div className="speed">
+              <Slider label="Speed" value={speed} min={0.5} max={2} step={0.05}
+                onChange={(v) => patch({ speed: v })} format={(v) => v.toFixed(2) + '×'} />
+              <div className="speed__quality">
+                <QualityBadge quality={speedQuality(speed)} />
+                {speed !== 1 && <button type="button" className="link-btn" onClick={() => patch({ speed: 1 })}>Reset to 1×</button>}
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="studio__script"><span className="studio__caption">Script opening</span>
+          <p>{script.trim().slice(0, 200)}{script.trim().length > 200 && '…'}</p>
+        </div>
+        <div className="listen">
+          <Button variant="primary" busy={busy} onClick={preview} disabled={!health?.ffmpeg || !script.trim() || ready}>
+            {busy ? 'Generating…' : ready ? 'Preview ready' : 'Generate preview'}
+          </Button>
+          <span className="field__hint" role="status">{!health?.ffmpeg ? 'Preview requires FFmpeg.'
+            : !script.trim() ? 'Add a script first.' : busy ? 'Preparing your opening lines…'
+            : ready ? 'Change delivery or speed to compare another take.' : 'Preview up to two sentences.'}</span>
+        </div>
+      </section>
+      {takes.length > 0 && <section ref={comparison} className="stack studio__comparison" aria-label="Compare takes">
+        <div className="studio__row">
+          <strong>Compare takes</strong>
+          <button type="button" className="link-btn" disabled={busy} onClick={() => setTakes([])}>Clear previews</button>
+        </div>
+        <div className="studio__takes">
+          {takes.map((take) => {
+            const label = deliveryName(take.energy) + ' · ' + take.speed.toFixed(2) + '×'
+            return <div className="studio__take" key={take.energy + '/' + take.speed}>
+              <div className="studio__row">
+                <strong>{label}</strong>
+                {selected(take) ? <span className="studio__active">In use</span>
+                  : <button type="button" className="link-btn" onClick={() => patch({ energy: take.energy, speed: take.speed })}>Use settings</button>}
+              </div>
+              <TakePlayer take={take} label={label} />
+            </div>
+          })}
+        </div>
+        <p className="field__hint">Only the last two previews stay here. Leaving this step clears the audio and keeps your selected settings.</p>
+      </section>}
+    </div>
+  )
+}

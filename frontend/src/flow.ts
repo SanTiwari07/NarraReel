@@ -38,13 +38,13 @@ export function screenFor(pathname: string, d: Draft): Screen | null {
       return {
         step: 2,
         back: '/voice',
-        next: { to: '/voice/sound', label: 'Set how it sounds', blocked: ownVoice(d) ? 'Pick a voice first.' : null },
+        next: { to: '/voice/sound', label: 'Open voice studio', blocked: ownVoice(d) ? 'Pick a voice first.' : null },
       }
     case '/voice/mine':
       return {
         step: 2,
         back: '/voice',
-        next: { to: '/voice/sound', label: 'Set how it sounds', blocked: ownVoice(d) ? null : 'Pick or save your voice first.' },
+        next: { to: '/voice/sound', label: 'Open voice studio', blocked: ownVoice(d) ? null : 'Pick or save your voice first.' },
       }
     case '/voice/sound':
       return {

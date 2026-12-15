@@ -135,8 +135,8 @@ export const api = {
   ) => postJson<PlanResponse>('/api/plan', body, signal),
   parseDuration: (text: string, signal?: AbortSignal) =>
     postJson<{ seconds: number; formatted: string }>('/api/duration/parse', { text }, signal),
-  voicePreview: (text: string, voice: VoiceSelection) =>
-    postBlob('/api/preview/voice', { text, voice }),
+  voicePreview: (text: string, voice: VoiceSelection, signal?: AbortSignal) =>
+    postBlob('/api/preview/voice', { text, voice }, signal),
   framePreview: (project: Project, signal?: AbortSignal) =>
     postBlob('/api/preview/frame', { project }, signal),
   createJob: (project: Project) => postJson<{ job_id: string }>('/api/jobs', { project }),

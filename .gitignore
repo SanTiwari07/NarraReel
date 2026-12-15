@@ -54,3 +54,7 @@ docs/**/*.mp3
 *.opus
 *.ogg
 *.weba
+
+# Local listening dashboard exports
+ratings-*.json
+/experiments/narrareel-v2/private/

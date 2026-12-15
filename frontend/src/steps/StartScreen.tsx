@@ -65,8 +65,8 @@ export function StartScreen() {
       </header>
       <main id="main" className="start__main">
         <div className="start__head">
-          <h1 className="display">Turn your script into a captioned video</h1>
-          <p className="lede">Write what to say, pick a voice, style the captions. NarraReel does the rest.</p>
+          <h1 className="display">Start with your voice</h1>
+          <p className="lede">Write a script, compare voice takes and export narration or a captioned video.</p>
         </div>
 
         {local && <ModelFolder onAsking={setFolderAsking} />}
@@ -75,7 +75,7 @@ export function StartScreen() {
           <div className="start__choices">
             <button type="button" className="start-card start-card--primary" onClick={fresh}>
               <span className="start-card__title">Start a new video</span>
-              <span className="start-card__text">Begin with an empty script.</span>
+              <span className="start-card__text">Start from a blank script and choose your voice.</span>
               <span className="start-card__go" aria-hidden="true">
                 →
               </span>
