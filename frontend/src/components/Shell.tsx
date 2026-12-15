@@ -142,6 +142,7 @@ export function StepNav() {
           {next ? (
             <Button variant="primary" className="btn--lg" disabled={!!next.blocked} onClick={() => navigate(next.to)}>
               {next.label}
+              <span aria-hidden="true">→</span>
             </Button>
           ) : (
             <span className="step-nav__error">Pick one above to continue.</span>

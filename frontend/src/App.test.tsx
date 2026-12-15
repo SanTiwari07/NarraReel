@@ -72,7 +72,7 @@ describe('App', () => {
       </MemoryRouter>,
     )
     expect(await screen.findByRole('heading', { name: /what should your video say/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /next: set the length/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Set the length' })).toBeDisabled()
     expect(screen.getByText(/add a script first/i)).toBeInTheDocument()
   })
 
@@ -85,7 +85,7 @@ describe('App', () => {
     const box = await screen.findByLabelText('Script')
     fireEvent.change(box, { target: { value: 'One two three four five.' } })
     await waitFor(() => expect(screen.getByText(/in 1 sentence\./)).toBeInTheDocument(), { timeout: 3000 })
-    expect(screen.getByRole('button', { name: /next: set the length/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Set the length' })).toBeEnabled()
   })
 
   it('asks for the length on its own screen', async () => {

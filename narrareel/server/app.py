@@ -59,7 +59,7 @@ log = logging.getLogger("narrareel.server")
 
 DEMO_MAX_WORDS = 350
 MAX_FONT_BYTES = 10 * 1024 * 1024
-MAX_BACKGROUND_BYTES = 150 * 1024 * 1024
+MAX_BACKGROUND_BYTES = 2 * 1024 * 1024 * 1024
 DOWNLOADABLE = {
     "output.mp4", "output.webm", "output.mov", "voice.mp3", "voice.wav", "captions.srt",
     "captions.ass", "words.json", "project.narrareel.json",
@@ -95,9 +95,7 @@ def _error(exc_or_msg: Exception | str, status: int, kind: str, details: list | 
 
 
 def _uploads_dir() -> Path:
-    path = config.home_dir() / "uploads"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return config.uploads_dir()
 
 
 def create_app(
@@ -141,12 +139,13 @@ def create_app(
         @app.middleware("http")
         async def demo_limits(request: Request, call_next):
             path = request.url.path
+            # listing folders shows the server's disks, so the public demo never does it
             blocked = (
                 request.method != "GET"
                 and path.startswith(("/api/fonts", "/api/backgrounds", "/api/voices/clone",
                                     "/api/voices/custom", "/api/engines/", "/api/presets/styles",
                                     "/api/storage"))
-            )  # fmt: skip
+            ) or path.startswith("/api/storage/folders")  # fmt: skip
             if blocked:
                 return _error(
                     "This is the public demo, so uploads, cloning and downloads of models are turned off. "
@@ -247,10 +246,10 @@ def create_app(
     def model_storage() -> S.ModelStorage:
         return S.ModelStorage(**asdict(model_store.info()))
 
-    @app.post("/api/storage/models/browse", response_model=S.FolderPicked, tags=["system"])
-    def browse_model_folder() -> S.FolderPicked:
-        # opens the system folder window on the computer NarraReel runs on
-        return S.FolderPicked(path=model_store.pick_folder(model_store.info().path))
+    @app.get("/api/storage/folders", response_model=S.FolderListing, tags=["system"])
+    def list_folders(path: str | None = None) -> S.FolderListing:
+        # the folder chooser is drawn in the app: a system window would open behind the browser
+        return S.FolderListing(**asdict(model_store.list_folders(path)))
 
     @app.post("/api/storage/models/keep", response_model=S.ModelStorage, tags=["system"])
     def keep_model_folder() -> S.ModelStorage:
@@ -476,7 +475,7 @@ def create_app(
                 if size > MAX_BACKGROUND_BYTES:
                     out.close()
                     tmp.unlink(missing_ok=True)
-                    raise ScriptError("That file is larger than 150 MB.")
+                    raise ScriptError(f"That file is larger than {MAX_BACKGROUND_BYTES // 1024**3} GB.")
                 out.write(chunk)
         try:  # validate by decoding, not by extension
             probe = ff.probe_duration if kind == "video" else _probe_image
@@ -484,7 +483,9 @@ def create_app(
         except Exception as exc:
             tmp.unlink(missing_ok=True)
             raise ScriptError(f"'{file.filename}' could not be read as {kind} ({exc}).") from exc
-        digest = hashlib.sha1(tmp.read_bytes()[:1_000_000] + str(size).encode()).hexdigest()[:8]
+        with tmp.open("rb") as fh:
+            head = fh.read(1_000_000)
+        digest = hashlib.sha1(head + str(size).encode()).hexdigest()[:8]
         final = _uploads_dir() / f"{digest}_{name}"
         tmp.replace(final)
         return S.UploadResult(path=str(final), type=kind, name=name, size=size)

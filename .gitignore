@@ -35,3 +35,22 @@ narrareel/server/static/*
 .DS_Store
 Thumbs.db
 graphify-out/
+
+# Local models, voice profiles and exported voice archives
+/Narrareel Model/
+*.narrareel-voice.zip
+**/voices/*/profile.json
+*.safetensors
+*.ckpt
+*.pth
+*.pt
+*.onnx
+
+# Keep recordings out of documentation as well
+docs/**/*.wav
+docs/**/*.mp3
+*.m4a
+*.flac
+*.opus
+*.ogg
+*.weba

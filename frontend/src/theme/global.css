@@ -1379,11 +1379,25 @@ textarea {
   color: var(--color-on-primary);
 }
 
+/* Energy and Speed sit side by side so the card has no dead space; they stack on narrow screens. */
+.sound-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-lg) var(--space-xl);
+  align-items: start;
+}
+.sound-controls .segmented {
+  display: flex;
+  align-self: stretch;
+}
+.sound-controls .segmented__item {
+  flex: 1 1 auto;
+}
 .speed {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  max-width: 28rem;
+  min-width: 0;
 }
 .speed__quality {
   display: flex;
@@ -1395,6 +1409,8 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm) var(--space-md);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--color-hairline);
 }
 
 /* kept for the saved-voice list in My voice */
@@ -2480,4 +2496,76 @@ textarea {
   .preset-grid {
     grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
   }
+}
+
+/* ---------- folder chooser (drawn in the app, not a system window) ---------- */
+
+.folder-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.folder-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.folder-place {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xxs);
+  padding: var(--space-xs) var(--space-md);
+  background: var(--color-canvas);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--color-body);
+  font: inherit;
+  cursor: pointer;
+}
+.folder-place span {
+  color: var(--color-muted);
+  font-size: 0.85em;
+}
+.folder-place:hover,
+.folder-item:hover {
+  border-color: var(--color-hairline-strong);
+  color: var(--color-on-dark);
+}
+.folder-place--on,
+.folder-item--on {
+  border-color: var(--color-primary);
+  color: var(--color-on-dark);
+}
+.folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: var(--space-sm);
+  background: var(--color-canvas);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-sm);
+}
+.folder-list__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-bottom: var(--space-xs);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.folder-item {
+  padding: var(--space-xs) var(--space-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-body);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }

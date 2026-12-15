@@ -8,6 +8,7 @@ import type {
   FormatInfo,
   Health,
   JobStatus,
+  FolderListing,
   ModelStorage,
   PlanResponse,
   Project,
@@ -114,7 +115,8 @@ export const api = {
   installEngine: (id: string) => postJson<{ task_id: string }>(`/api/engines/${id}/install`, {}),
   modelStorage: () => getJson<ModelStorage>('/api/storage/models'),
   /** Opens the system folder window on the computer NarraReel runs on. */
-  browseModelFolder: () => postJson<{ path: string | null }>('/api/storage/models/browse', {}),
+  folders: (path?: string) =>
+    getJson<FolderListing>(`/api/storage/folders${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   keepModelFolder: () => postJson<ModelStorage>('/api/storage/models/keep', {}),
   setModelFolder: async (path: string): Promise<{ task_id: string }> =>
     (await send('/api/storage/models', { ...json({ path }), method: 'PUT' })).json(),

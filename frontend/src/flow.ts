@@ -28,32 +28,32 @@ export function screenFor(pathname: string, d: Draft): Screen | null {
       return {
         step: 0,
         back: '/',
-        next: { to: '/length', label: 'Next: set the length', blocked: d.script.trim() ? null : 'Add a script first.' },
+        next: { to: '/length', label: 'Set the length', blocked: d.script.trim() ? null : 'Add a script first.' },
       }
     case '/length':
-      return { step: 1, back: '/script', next: { to: '/voice', label: 'Next: choose a voice' } }
+      return { step: 1, back: '/script', next: { to: '/voice', label: 'Choose a voice' } }
     case '/voice':
       return { step: 2, back: '/length' }
     case '/voice/ai':
       return {
         step: 2,
         back: '/voice',
-        next: { to: '/voice/sound', label: 'Next: how it sounds', blocked: ownVoice(d) ? 'Pick a voice first.' : null },
+        next: { to: '/voice/sound', label: 'Set how it sounds', blocked: ownVoice(d) ? 'Pick a voice first.' : null },
       }
     case '/voice/mine':
       return {
         step: 2,
         back: '/voice',
-        next: { to: '/voice/sound', label: 'Next: how it sounds', blocked: ownVoice(d) ? null : 'Pick or save your voice first.' },
+        next: { to: '/voice/sound', label: 'Set how it sounds', blocked: ownVoice(d) ? null : 'Pick or save your voice first.' },
       }
     case '/voice/sound':
       return {
         step: 2,
         back: ownVoice(d) ? '/voice/mine' : '/voice/ai',
-        next: { to: '/captions', label: 'Next: style the captions' },
+        next: { to: '/captions', label: 'Style the captions' },
       }
     case '/captions':
-      return { step: 3, back: '/voice/sound', next: { to: '/export', label: 'Next: make the video' }, rail: true }
+      return { step: 3, back: '/voice/sound', next: { to: '/export', label: 'Make the video' }, rail: true }
     case '/export':
       return { step: 4, back: '/captions', rail: true }
     default:

@@ -96,7 +96,7 @@ class TaskCreated(BaseModel):
 
 
 class ModelStorage(BaseModel):
-    """Where the voice-cloning model is (or will be) downloaded."""
+    """Where NarraReel keeps its files (models, voices, videos)."""
 
     path: str
     default_path: str
@@ -111,8 +111,21 @@ class ModelFolderRequest(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
 
 
-class FolderPicked(BaseModel):
-    path: str | None
+class Place(BaseModel):
+    path: str
+    label: str
+    free_gb: float | None
+
+
+class FolderListing(BaseModel):
+    """One folder's subfolders, for choosing where NarraReel keeps its files."""
+
+    path: str
+    parent: str | None
+    folders: list[str]
+    places: list[Place]
+    suggested: str
+    truncated: bool
 
 
 class ValidateProjectRequest(BaseModel):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,14 +16,41 @@ DEFAULT_PORT = 8765
 DEFAULT_HOST = "127.0.0.1"
 
 
+#: what NarraReel downloads or makes; these live in the folder the person chose (D31)
+DATA_FOLDERS = ("models", "voices", "cache", "jobs", "uploads", "fonts", "presets")
+
+
 def home_dir() -> Path:
-    """Data directory (``NARRAREEL_HOME`` or ``~/.narrareel``)."""
+    """Settings directory (``NARRAREEL_HOME`` or ``~/.narrareel``): config.toml and storage.json."""
     env = os.environ.get("NARRAREEL_HOME")
     return Path(env).expanduser() if env else Path.home() / ".narrareel"
 
 
+def storage_file() -> Path:
+    return home_dir() / "storage.json"
+
+
+def storage_prefs() -> dict:
+    try:
+        data = json.loads(storage_file().read_text("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def chosen_dir() -> Path | None:
+    """The folder for NarraReel's files: ``NARRAREEL_MODEL_DIR``, else the one chosen in the app."""
+    chosen = os.environ.get("NARRAREEL_MODEL_DIR") or storage_prefs().get("model_dir")
+    return Path(chosen).expanduser() if chosen else None
+
+
+def data_dir() -> Path:
+    """Where models, voices, cache and videos go: the chosen folder, else :func:`home_dir`."""
+    return chosen_dir() or home_dir()
+
+
 def _sub(name: str) -> Path:
-    path = home_dir() / name
+    path = data_dir() / name
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -43,14 +71,18 @@ def jobs_dir() -> Path:
     return _sub("jobs")
 
 
+def uploads_dir() -> Path:
+    return _sub("uploads")
+
+
 def user_fonts_dir() -> Path:
-    path = home_dir() / "fonts" / "user"
+    path = data_dir() / "fonts" / "user"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def user_presets_dir() -> Path:
-    path = home_dir() / "presets" / "user"
+    path = data_dir() / "presets" / "user"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

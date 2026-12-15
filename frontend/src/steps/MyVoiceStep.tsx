@@ -162,6 +162,11 @@ export function MyVoiceStep() {
     else setStage('record')
   }, [stage, profiles, available, installing])
 
+  // the setup finished while this page was open: move on instead of offering the same button again
+  useEffect(() => {
+    if (stage === 'setup' && available) setStage(profiles?.length ? 'pick' : 'record')
+  }, [stage, available, profiles])
+
   // someone who picks "My own voice" with exactly one saved voice means that one
   useEffect(() => {
     if (profiles?.length === 1 && voice.engine !== 'chatterbox') {

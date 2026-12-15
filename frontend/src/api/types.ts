@@ -35,7 +35,7 @@ export interface EngineInfo {
   }
 }
 
-/** Where the voice-cloning model is, or will be, downloaded. */
+/** Where NarraReel keeps its files (models, voices, videos). */
 export interface ModelStorage {
   path: string
   default_path: string
@@ -44,6 +44,15 @@ export interface ModelStorage {
   free_gb: number | null
   models_gb: number
   needed_gb: number
+}
+
+export interface FolderListing {
+  path: string
+  parent: string | null
+  folders: string[]
+  places: { path: string; label: string; free_gb: number | null }[]
+  suggested: string
+  truncated: boolean
 }
 
 export type Quality = DurationOption['quality']

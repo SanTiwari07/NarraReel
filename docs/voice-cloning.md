@@ -43,9 +43,18 @@ You can record and save voices **without** the cloning engine installed. Only sp
 Override with `NARRAREEL_CLONE_MODEL=original|turbo|multilingual` and `NARRAREEL_DEVICE=cpu|cuda|mps`.
 
 The first run downloads the weights from Hugging Face: about 3 GB for the original model and 4 GB for Turbo.
-The app asks where to keep them (My own voice, "Where should the voice model be kept?"), so they do not have to go on a
-full system drive; changing the folder later moves what is already downloaded. Outside the app, set
-`NARRAREEL_MODEL_DIR` to a folder such as `D:\NarraReel models` (the weights go in its `huggingface` subfolder).
+On first launch the app asks where NarraReel should keep its files (models, voices, cache and the videos it makes), so
+none of it has to go on a full system drive; changing the folder later moves what is already there. Outside the app,
+set `NARRAREEL_MODEL_DIR` to a folder such as `D:\NarraReel` (the Chatterbox weights go in its `huggingface`
+subfolder).
+
+**Upgrading from a development build with a separate model folder?** The selected folder now
+also holds voices, jobs, uploads, fonts, presets and cache. Before moving data, back up both
+folders and choose a dedicated, empty destination outside the existing data directories.
+If a saved voice is missing, check `~/.narrareel/voices` (or `NARRAREEL_HOME/voices`).
+With the app closed, copy any missing profile folders into `voices` under the data folder
+shown by `narrareel doctor`. Keep the backups until you have verified the profiles in the app.
+
 Speed is applied by time-stretching
 (the model has no speed control). Energy maps to the model's `exaggeration` and `cfg_weight` on the original and
 multilingual models; the Turbo model has no such control, so there energy only changes the audio processing.

@@ -415,47 +415,49 @@ export function SoundStep() {
       </header>
 
       <div className="card stack stack--lg">
-        <div className="field">
-          <span className="field__label">Energy</span>
-          <Segmented
-            label="Energy"
-            value={energyId(energy)}
-            onChange={(id) => patch({ energy: ENERGY.find((e) => e.id === id)?.value ?? 0.5 })}
-            items={ENERGY.map((e) => ({ id: e.id, label: e.label }))}
-          />
-          <p className="field__hint">
-            {own
-              ? 'Your own voice follows this closely: Hype sounds clearly more excited.'
-              : 'A small change with AI voices. It makes a big difference with your own voice.'}
-          </p>
-        </div>
-
-        {targetSeconds ? (
-          <p className="note">
-            The speed is set for you, so the video lasts exactly {formatDuration(targetSeconds)}. To choose the speed
-            yourself, pick Natural length on the Length step.
-          </p>
-        ) : (
-          <div className="speed">
-            <Slider
-              label="Speed"
-              value={speed}
-              min={0.5}
-              max={2}
-              step={0.05}
-              onChange={(v) => patch({ speed: v })}
-              format={(v) => `${v.toFixed(2)}×`}
+        <div className="sound-controls">
+          <div className="field">
+            <span className="field__label">Energy</span>
+            <Segmented
+              label="Energy"
+              value={energyId(energy)}
+              onChange={(id) => patch({ energy: ENERGY.find((e) => e.id === id)?.value ?? 0.5 })}
+              items={ENERGY.map((e) => ({ id: e.id, label: e.label }))}
             />
-            <div className="speed__quality">
-              <QualityBadge quality={quality} />
-              {speed !== 1 && (
-                <button type="button" className="link-btn" onClick={() => patch({ speed: 1 })}>
-                  Reset to normal
-                </button>
-              )}
-            </div>
+            <p className="field__hint">
+              {own
+                ? 'Your own voice follows this closely: Hype sounds clearly more excited.'
+                : 'A small change with AI voices. It makes a big difference with your own voice.'}
+            </p>
           </div>
-        )}
+
+          {targetSeconds ? (
+            <p className="note">
+              The speed is set for you, so the video lasts exactly {formatDuration(targetSeconds)}. To choose the speed
+              yourself, pick Natural length on the Length step.
+            </p>
+          ) : (
+            <div className="speed">
+              <Slider
+                label="Speed"
+                value={speed}
+                min={0.5}
+                max={2}
+                step={0.05}
+                onChange={(v) => patch({ speed: v })}
+                format={(v) => `${v.toFixed(2)}×`}
+              />
+              <div className="speed__quality">
+                <QualityBadge quality={quality} />
+                {speed !== 1 && (
+                  <button type="button" className="link-btn" onClick={() => patch({ speed: 1 })}>
+                    Reset to normal
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="listen">
           <Button variant="primary" busy={previewing} onClick={preview} disabled={!health?.ffmpeg}>

@@ -55,6 +55,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/engines/{engine_id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install Engine */
+        post: operations["install_engine_api_engines__engine_id__install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storage/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Storage */
+        get: operations["model_storage_api_storage_models_get"];
+        /** Set Model Storage */
+        put: operations["set_model_storage_api_storage_models_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storage/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Folders */
+        get: operations["list_folders_api_storage_folders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storage/models/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep Model Folder */
+        post: operations["keep_model_folder_api_storage_models_keep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voices": {
         parameters: {
             query?: never;
@@ -596,12 +665,18 @@ export interface components {
         };
         /** Body_clone_check_api_voices_clone_check_post */
         Body_clone_check_api_voices_clone_check_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_clone_voice_api_voices_clone_post */
         Body_clone_voice_api_voices_clone_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Name */
             name: string;
@@ -618,17 +693,26 @@ export interface components {
         };
         /** Body_import_custom_voice_api_voices_custom_import_post */
         Body_import_custom_voice_api_voices_custom_import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_background_api_backgrounds_post */
         Body_upload_background_api_backgrounds_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_font_api_fonts_post */
         Body_upload_font_api_fonts_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CaptionsConfig */
@@ -764,6 +848,24 @@ export interface components {
              */
             quality: "fast" | "balanced" | "high";
         };
+        /**
+         * FolderListing
+         * @description One folder's subfolders, for choosing where NarraReel keeps its files.
+         */
+        FolderListing: {
+            /** Path */
+            path: string;
+            /** Parent */
+            parent: string | null;
+            /** Folders */
+            folders: string[];
+            /** Places */
+            places: components["schemas"]["Place"][];
+            /** Suggested */
+            suggested: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** FramePreviewRequest */
         FramePreviewRequest: {
             project: components["schemas"]["ProjectConfig"];
@@ -809,6 +911,31 @@ export interface components {
         JobRequest: {
             project: components["schemas"]["ProjectConfig"];
         };
+        /** ModelFolderRequest */
+        ModelFolderRequest: {
+            /** Path */
+            path: string;
+        };
+        /**
+         * ModelStorage
+         * @description Where NarraReel keeps its files (models, voices, videos).
+         */
+        ModelStorage: {
+            /** Path */
+            path: string;
+            /** Default Path */
+            default_path: string;
+            /** Chosen */
+            chosen: boolean;
+            /** From Env */
+            from_env: boolean;
+            /** Free Gb */
+            free_gb: number | null;
+            /** Models Gb */
+            models_gb: number;
+            /** Needed Gb */
+            needed_gb: number;
+        };
         /** ParseDurationRequest */
         ParseDurationRequest: {
             /** Text */
@@ -820,6 +947,15 @@ export interface components {
             seconds: number;
             /** Formatted */
             formatted: string;
+        };
+        /** Place */
+        Place: {
+            /** Path */
+            path: string;
+            /** Label */
+            label: string;
+            /** Free Gb */
+            free_gb: number | null;
         };
         /** PlanRequest */
         PlanRequest: {
@@ -845,7 +981,7 @@ export interface components {
         ProjectConfig: {
             /**
              * Narrareel Version
-             * @default 0.1.0.dev0
+             * @default 0.1.0
              */
             narrareel_version: string;
             /** Script */
@@ -1085,6 +1221,141 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_engine_api_engines__engine_id__install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_storage_api_storage_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStorage"];
+                };
+            };
+        };
+    };
+    set_model_storage_api_storage_models_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_folders_api_storage_folders_get: {
+        parameters: {
+            query?: {
+                path?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderListing"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_model_folder_api_storage_models_keep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStorage"];
                 };
             };
         };

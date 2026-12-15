@@ -143,11 +143,11 @@ def doctor(json_out: Annotated[bool, typer.Option("--json", help="Machine-readab
             add(info.display_name, None, s.reason or "unavailable", core=False)
 
     try:
-        free = shutil.disk_usage(config.home_dir().anchor or ".").free / 1e9
+        free = shutil.disk_usage(config.data_dir().anchor or ".").free / 1e9
         add("Disk space", free > 2, f"{free:.1f} GB free")
     except OSError:
         pass
-    add("Data folder", True, str(config.home_dir()))
+    add("Data folder", True, str(config.data_dir()))
     add("GPU", None, "NVIDIA GPU found" if shutil.which("nvidia-smi") else "none detected (CPU only)",
         core=False)  # fmt: skip
 

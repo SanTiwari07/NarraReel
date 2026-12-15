@@ -3,7 +3,7 @@
   "info": {
     "title": "NarraReel",
     "description": "Script in, Reel out. Local API behind the NarraReel web app.",
-    "version": "0.1.0.dev0"
+    "version": "0.1.0"
   },
   "paths": {
     "/api/health": {
@@ -88,6 +88,178 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/{engine_id}/install": {
+      "post": {
+        "tags": [
+          "voices"
+        ],
+        "summary": "Install Engine",
+        "operationId": "install_engine_api_engines__engine_id__install_post",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/storage/models": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Model Storage",
+        "operationId": "model_storage_api_storage_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStorage"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Set Model Storage",
+        "operationId": "set_model_storage_api_storage_models_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelFolderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/storage/folders": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "List Folders",
+        "operationId": "list_folders_api_storage_folders_get",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderListing"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/storage/models/keep": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Keep Model Folder",
+        "operationId": "keep_model_folder_api_storage_models_keep_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStorage"
                 }
               }
             }
@@ -1542,6 +1714,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1556,6 +1729,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -1585,6 +1759,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1599,6 +1774,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1613,6 +1789,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1983,6 +2160,58 @@
         "type": "object",
         "title": "ExportConfig"
       },
+      "FolderListing": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": "array",
+            "title": "Places"
+          },
+          "suggested": {
+            "type": "string",
+            "title": "Suggested"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "parent",
+          "folders",
+          "places",
+          "suggested",
+          "truncated"
+        ],
+        "title": "FolderListing",
+        "description": "One folder's subfolders, for choosing where NarraReel keeps its files."
+      },
       "FramePreviewRequest": {
         "properties": {
           "project": {
@@ -2106,6 +2335,72 @@
         ],
         "title": "JobRequest"
       },
+      "ModelFolderRequest": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "ModelFolderRequest"
+      },
+      "ModelStorage": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "default_path": {
+            "type": "string",
+            "title": "Default Path"
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen"
+          },
+          "from_env": {
+            "type": "boolean",
+            "title": "From Env"
+          },
+          "free_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Gb"
+          },
+          "models_gb": {
+            "type": "number",
+            "title": "Models Gb"
+          },
+          "needed_gb": {
+            "type": "number",
+            "title": "Needed Gb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "default_path",
+          "chosen",
+          "from_env",
+          "free_gb",
+          "models_gb",
+          "needed_gb"
+        ],
+        "title": "ModelStorage",
+        "description": "Where NarraReel keeps its files (models, voices, videos)."
+      },
       "ParseDurationRequest": {
         "properties": {
           "text": {
@@ -2136,6 +2431,36 @@
           "formatted"
         ],
         "title": "ParseDurationResponse"
+      },
+      "Place": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "free_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Gb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "label",
+          "free_gb"
+        ],
+        "title": "Place"
       },
       "PlanRequest": {
         "properties": {
@@ -2207,7 +2532,7 @@
           "narrareel_version": {
             "type": "string",
             "title": "Narrareel Version",
-            "default": "0.1.0.dev0"
+            "default": "0.1.0"
           },
           "script": {
             "type": "string",
