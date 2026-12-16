@@ -230,7 +230,13 @@ class JobRunner:
         """Jobs in memory plus older ones found on disk (job.json), newest first."""
         seen: dict[str, dict[str, Any]] = {j.id: j.public() for j in self._jobs.values()
                                            if j.kind == "video"}
-        for folder in list_jobs(self.jobs_base)[:limit]:
+        # IDs end in a random suffix. Include all jobs in the cutoff second
+        # before applying the limit so fast rerenders stay in creation order.
+        folders = list_jobs(self.jobs_base)
+        cutoff = folders[limit - 1].name[:17] if 0 < limit <= len(folders) else ""
+        for folder in folders:
+            if folder.name[:17] < cutoff:
+                break
             if folder.name in seen:
                 continue
             meta = folder / "job.json"
@@ -239,7 +245,7 @@ class JobRunner:
                     seen[folder.name] = json.loads(meta.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-        return sorted(seen.values(), key=lambda j: j["id"], reverse=True)[:limit]
+        return sorted(seen.values(), key=lambda j: (j.get("created") or 0, j["id"]), reverse=True)[:limit]
 
 
 def _result_summary(res: Any) -> dict[str, Any]:

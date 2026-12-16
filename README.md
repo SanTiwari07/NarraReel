@@ -2,7 +2,7 @@
   <img src="docs/assets/narrareel-logo-800.png" alt="NarraReel logo" width="96">
 </p>
 
-<h1 align="center">NarraReel 2.0</h1>
+<h1 align="center">NarraReel 2.1</h1>
 
 <h3 align="center">Your script. Your voice. Captions people watch to the end.</h3>
 
@@ -82,7 +82,7 @@ your computer.</pre>
 ---
 
 <a id="voice-studio"></a>
-## What's new in NarraReel 2.0
+## What's new in NarraReel 2.1
 
 **Voice Studio** lets you compare two deliveries before rendering the whole video. Open **Voice → My own voice** or choose a ready-made voice, then select **Open voice studio**.
 
@@ -93,13 +93,13 @@ your computer.</pre>
 
 Low, Calm, Neutral, Normal and Hype are shortcuts for the energy control. You can also adjust energy continuously. The last two previews stay in the studio until you clear them or leave the step. The selected settings follow the project. Existing projects keep their saved values. The engine can still cache synthesized sentences locally.
 
-**New on main since 2.0.0** — [Qwen3-TTS 0.6B Base](#local-english-narration-with-qwen) joins Chatterbox in Voice Studio. To compare models, keep the script, speed and energy the same, then change only the model for your second take. Use **Reference transcript** to check the exact words in your recording. Leave it blank to use the recording alone.
+**New in 2.1** — [Qwen3-TTS 0.6B Base](#local-english-narration-with-qwen) joins Chatterbox in Voice Studio. To compare models, keep the script, speed and energy the same, then change only the model for your second take. Use **Reference transcript** to check the exact words in your recording. Leave it blank to use the recording alone.
 
-[Version 2.0.0 source](https://github.com/SanTiwari07/NarraReel/tree/release-2.0.0) · [Agent workflow](#ai-agents-and-automation) · [Voice setup](docs/voice-cloning.md)
+[Version 2.1.0 source](https://github.com/SanTiwari07/NarraReel/tree/release-2.1.0) · [Agent workflow](#ai-agents-and-automation) · [Voice setup](docs/voice-cloning.md)
 
 ## Screenshots
 
-These images show the earlier interface. In 2.0, open Voice Studio from the Voice step to compare takes.
+These images show the earlier interface. In 2.1, open Voice Studio from the Voice step to compare takes.
 
 <p align="center">
   <img src="docs/assets/screenshot-home.png" alt="NarraReel start screen" width="720">
@@ -350,7 +350,7 @@ For a captioned vertical video, run `python -m narrareel make script.txt --voice
 
 **Privacy.** Keep media, transcripts, consent records and diagnostic output out of commits and remote prompts. The default Edge voice uses an online service. Choose a local engine explicitly for private text. If an agent is cloud-backed, review what its terminal and file tools may send to its provider.
 
-**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. The current checkout adds optional Qwen3-TTS 0.6B Base alongside Chatterbox, Edge and Kokoro. The original 2.0.0 tag predates this addition. VoxCPM2 and MOSS Nano remain evaluation candidates.
+**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. NarraReel 2.1 adds optional Qwen3-TTS 0.6B Base alongside Chatterbox, Edge and Kokoro. VoxCPM2 and MOSS Nano remain evaluation candidates.
 
 ### Local English narration with Qwen
 
