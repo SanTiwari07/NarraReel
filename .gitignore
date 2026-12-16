@@ -58,3 +58,4 @@ docs/**/*.mp3
 # Local listening dashboard exports
 ratings-*.json
 /experiments/narrareel-v2/private/
+**/qwen-reference.json

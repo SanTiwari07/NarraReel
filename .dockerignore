@@ -33,3 +33,4 @@ docs
 **/*.opus
 **/*.ogg
 **/*.weba
+**/qwen-reference.json

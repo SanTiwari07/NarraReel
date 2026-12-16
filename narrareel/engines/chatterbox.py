@@ -27,6 +27,7 @@ from .. import config, model_store
 from ..errors import EngineError, EngineUnavailable
 from ..models import EngineCapabilities, EngineStatus, VoiceInfo, VoiceSelection
 from ..voices import get_profile, list_profiles, reference_path
+from . import personal
 from .base import ProgressFn, SentenceAudio, TTSEngine
 
 log = logging.getLogger("narrareel.engines.chatterbox")
@@ -190,9 +191,20 @@ class ChatterboxEngine(TTSEngine):
     def prepare(self, progress: ProgressFn | None = None) -> None:
         if progress:
             progress(0.05, "Loading the voice model (the first run downloads about 4 GB)")
-        self._load(pick_model(self._device_name()))
+        with personal.activate(self.release):
+            self._load(pick_model(self._device_name()))
         if progress:
             progress(1.0, "Ready")
+
+    def release(self) -> None:
+        if self._models:
+            import gc
+
+            self._models.clear()
+            gc.collect()
+            torch = sys.modules.get("torch")
+            if self._device == "cuda" and torch is not None:
+                torch.cuda.empty_cache()
 
     # ----------------------------------------------------------- synthesis
 
@@ -204,6 +216,10 @@ class ChatterboxEngine(TTSEngine):
         return f"{voice.voice_id}:{kind}:{digest}"
 
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
+        with personal.activate(self.release):
+            return self._speak(text, voice)
+
+    def _speak(self, text: str, voice: VoiceSelection) -> SentenceAudio:
         profile = get_profile(voice.voice_id)
         ref = reference_path(voice.voice_id)
         if not ref.is_file():

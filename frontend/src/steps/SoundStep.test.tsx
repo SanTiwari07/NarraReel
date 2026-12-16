@@ -10,6 +10,11 @@ function studio() {
 }
 
 beforeEach(() => {
+  vi.spyOn(api, 'personalModels').mockResolvedValue({
+    hardware: { gpu: 'Test GPU', vram_mib: 8151, free_vram_mib: 7100, ram_mib: 16107, available_ram_mib: 5000 },
+    recommended: 'qwen', reason: 'Enough memory', chatterbox: true, qwen: true, setup: null,
+    transcript: { digest: 'fixture', text: 'Test reference', draft: true },
+  })
   useDraft.setState({ ...DEFAULT_DRAFT, script: 'How was your morning?', voice: { engine: 'chatterbox', voice_id: 'sample' } })
   useCatalog.setState({ health: { ffmpeg: true } as NonNullable<ReturnType<typeof useCatalog.getState>['health']> })
   vi.stubGlobal('URL', class extends URL {
@@ -58,4 +63,40 @@ it('abandons a pending preview on exit and respects fixed timing', () => {
   fireEvent.click(screen.getByText('Generate preview'))
   unmount()
   expect(preview.mock.calls[0][2]?.aborted).toBe(true)
+})
+
+
+it('compares both engines without overwriting the saved selection or reusing the wrong take', async () => {
+  const preview = vi.spyOn(api, 'voicePreview').mockResolvedValue(new Blob(['test']))
+  studio()
+  const qwen = await screen.findByRole('button', { name: /Qwen3-TTS/ })
+  expect(qwen).toHaveTextContent('Recommended')
+  expect(qwen).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(screen.getByText('Generate preview'))
+  await screen.findByText('Preview ready')
+  fireEvent.click(qwen)
+  expect(screen.getByText('Generate preview')).toBeEnabled()
+  fireEvent.click(screen.getByText('Generate preview'))
+  await screen.findByText('Use settings')
+  expect(preview.mock.calls.map((call) => call[1].engine)).toEqual(['chatterbox', 'qwen'])
+  expect(toProject(useDraft.getState()).voice).toMatchObject({ engine: 'qwen', voice_id: 'sample' })
+  expect(JSON.stringify(toProject(useDraft.getState()))).not.toContain('Test reference')
+  fireEvent.click(screen.getByText('Use settings'))
+  expect(useDraft.getState().voice.engine).toBe('chatterbox')
+  expect(preview).toHaveBeenCalledTimes(2)
+})
+
+it('discards stale Qwen audio when the speaker corrects a transcript', async () => {
+  vi.spyOn(api, 'voicePreview').mockResolvedValue(new Blob(['test']))
+  const save = vi.spyOn(api, 'saveTranscript').mockResolvedValue(undefined)
+  studio()
+  fireEvent.click(await screen.findByRole('button', { name: /Qwen3-TTS/ }))
+  fireEvent.click(screen.getByText('Generate preview'))
+  await screen.findByText('Preview ready')
+  fireEvent.click(screen.getByText(/Review draft/))
+  fireEvent.change(screen.getByLabelText('Reference transcript'), { target: { value: 'Corrected' } })
+  fireEvent.click(screen.getByText('Save transcript'))
+  await screen.findByText('Generate preview')
+  expect(save).toHaveBeenCalledWith('sample', 'fixture', 'Corrected')
+  expect(screen.queryByText('Compare takes')).toBeNull()
 })

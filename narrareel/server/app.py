@@ -37,7 +37,7 @@ from ..captions.styles import (
     resolve_style,
     save_user_style,
 )
-from ..engines import installer, registry
+from ..engines import installer, personal, registry
 from ..errors import (
     DependencyMissing,
     EngineError,
@@ -113,6 +113,7 @@ def create_app(
     async def lifespan(_: FastAPI):
         yield
         runner.shutdown()
+        personal.shutdown()
 
     app = FastAPI(
         lifespan=lifespan,
@@ -145,7 +146,7 @@ def create_app(
                 and path.startswith(("/api/fonts", "/api/backgrounds", "/api/voices/clone",
                                     "/api/voices/custom", "/api/engines/", "/api/presets/styles",
                                     "/api/storage"))
-            ) or path.startswith("/api/storage/folders")  # fmt: skip
+            ) or path.startswith(("/api/storage/folders", "/api/voices/custom"))  # fmt: skip
             if blocked:
                 return _error(
                     "This is the public demo, so uploads, cloning and downloads of models are turned off. "
@@ -198,6 +199,10 @@ def create_app(
         )
 
     # ------------------------------------------------------------- engines
+
+    def check_personal(engine: str) -> None:
+        if demo and engine in {"chatterbox", "qwen"}:
+            raise HTTPException(403, "Personal voices are disabled in the public demo.")
 
     @app.get("/api/engines", tags=["voices"])
     def engines() -> list[dict[str, Any]]:
@@ -272,18 +277,25 @@ def create_app(
 
     @app.get("/api/voices", tags=["voices"])
     def voices(engine: str | None = None, language: str | None = None) -> list[dict[str, Any]]:
-        return [v.model_dump() | {"ref": v.ref} for v in registry.list_voices(engine, language)]
+        if engine:
+            check_personal(engine)
+        return [v.model_dump() | {"ref": v.ref} for v in registry.list_voices(engine, language)
+                if not (demo and v.custom)]
 
     @app.get("/api/voices/{engine}/{voice_id}/sample", tags=["voices"])
     def voice_sample(engine: str, voice_id: str) -> Response:
         from ..audio.process import encode_mp3, write_wav
 
+        check_personal(engine)
         eng = registry.get_engine(engine)
         info = eng.get_voice(voice_id)
         lang = "hi" if info and info.language.lower().startswith("hi") else "en"
         cache = config.cache_dir() / "voice_samples"
         cache.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{engine}__{voice_id}")
+        if eng.capabilities.cloning:
+            identity = eng.cache_voice_key(VoiceSelection(engine=engine, voice_id=voice_id))
+            safe = hashlib.sha256(f"{engine}/{eng.version}/{identity}".encode()).hexdigest()
         mp3 = cache / f"{safe}.mp3"
         if not mp3.is_file():
             audio = preview_audio(
@@ -329,9 +341,38 @@ def create_app(
     def custom_voices() -> list[voices_mod.VoiceProfile]:
         return voices_mod.list_profiles()
 
+    @app.get("/api/voices/custom/{voice_id}/models", tags=["voices"])
+    def personal_models(voice_id: str, response: Response) -> dict[str, Any]:
+        from ..engines import qwen
+
+        profile = voices_mod.get_profile(voice_id)
+        if not profile.consent.accepted:
+            raise HTTPException(403, "This profile is missing consent.")
+        response.headers["Cache-Control"] = "no-store"
+        legacy = registry.get_engine("chatterbox").status().available
+        engine = registry.get_engine("qwen")
+        status = engine.status()
+        english = profile.language.lower().split("-")[0] == "en"
+        ready = english and status.available and not status.needs_download
+        pick, reason = qwen.recommendation(profile.language, ready, legacy,
+                                          loaded=isinstance(engine, qwen.QwenEngine) and engine.loaded)
+        return dict(hardware=qwen.resources(), recommended=pick, reason=reason,
+                    chatterbox=legacy, qwen=ready, setup=status.reason if english else None,
+                    transcript=qwen.conditioning(voice_id) if english else None)
+
+    @app.put("/api/voices/custom/{voice_id}/transcript", tags=["voices"])
+    def set_transcript(voice_id: str, req: S.QwenTranscript) -> dict[str, bool]:
+        from ..engines.qwen import save_transcript
+
+        with personal.lock:
+            save_transcript(voice_id, req.digest, req.text)
+        return {"saved": True}
+
     @app.delete("/api/voices/custom/{voice_id}", tags=["voices"])
     def delete_custom_voice(voice_id: str) -> dict[str, bool]:
-        voices_mod.delete_profile(voice_id)
+        with personal.lock:
+            personal.shutdown()
+            voices_mod.delete_profile(voice_id)
         return {"deleted": True}
 
     @app.get("/api/voices/custom/{voice_id}/reference.mp3", tags=["voices"])
@@ -403,6 +444,7 @@ def create_app(
 
         from ..audio.process import encode_mp3, write_wav
 
+        check_personal(req.voice.engine)
         audio = preview_audio(req.text, req.voice, max_sentences=2)
         key = hashlib.sha1(np.ascontiguousarray(audio).tobytes()).hexdigest()[:12]
         folder = config.cache_dir() / "voice_previews"
@@ -531,6 +573,7 @@ def create_app(
 
     @app.post("/api/jobs", response_model=S.JobCreated, tags=["jobs"])
     def create_job(req: S.JobRequest) -> S.JobCreated:
+        check_personal(req.project.voice.engine)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         resolve_style(req.project.captions.preset, req.project.captions.overrides,
@@ -584,6 +627,7 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/rerender", response_model=S.JobCreated, tags=["jobs"])
     def rerender(job_id: str, req: S.JobRequest) -> S.JobCreated:
+        check_personal(req.project.voice.engine)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         return S.JobCreated(job_id=runner.submit_video(req.project, reuse_from=job_id).id)

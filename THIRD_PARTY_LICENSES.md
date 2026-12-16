@@ -45,6 +45,8 @@ GPL licence texts and a pointer to the espeak-ng and phonemizer sources.
 |---|---|---|
 | Kokoro-82M weights (ONNX export) | Apache-2.0 | https://huggingface.co/hexgrad/Kokoro-82M , ONNX files from https://github.com/thewh1teagle/kokoro-onnx/releases |
 | Whisper `base` (via faster-whisper, CTranslate2 conversion) | MIT | https://huggingface.co/Systran/faster-whisper-base |
+| Qwen3-TTS optional runtime | Apache-2.0 | https://github.com/QwenLM/Qwen3-TTS |
+| Qwen3-TTS 12Hz 0.6B Base weights (separate download) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/tree/5d83992436eae1d760afd27aff78a71d676296fc |
 | Chatterbox weights (Phase 4) | MIT | https://huggingface.co/ResembleAI/chatterbox |
 
 Chatterbox output carries Resemble AI's Perth watermark. NarraReel keeps it enabled.

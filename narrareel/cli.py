@@ -133,7 +133,8 @@ def doctor(json_out: Annotated[bool, typer.Option("--json", help="Machine-readab
     except NarraReelError as exc:
         add("ffmpeg", False, str(exc))
 
-    for info in registry.available_engines():
+    engines = registry.available_engines()
+    for info in engines:
         s = info.status
         if s.available and not s.needs_download:
             add(info.display_name, True, "ready", core=info.id == "edge")
@@ -150,6 +151,12 @@ def doctor(json_out: Annotated[bool, typer.Option("--json", help="Machine-readab
     add("Data folder", True, str(config.data_dir()))
     add("GPU", None, "NVIDIA GPU found" if shutil.which("nvidia-smi") else "none detected (CPU only)",
         core=False)  # fmt: skip
+
+    from .engines.qwen import recommendation
+
+    ready = {e.id for e in engines if e.status.available and not e.status.needs_download}
+    choice, reason = recommendation("en", "qwen" in ready, "chatterbox" in ready)
+    add("English personal voice", None, f"{choice} · {reason}", core=False)
 
     if json_out:
         _emit_json(checks)

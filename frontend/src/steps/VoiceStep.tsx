@@ -1,3 +1,4 @@
+import { personalEngine } from '../lib/delivery'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, voiceSampleUrl, watchJob } from '../api/client'
@@ -197,7 +198,7 @@ export function VoiceSourceStep() {
   const voice = useDraft((s) => s.voice)
   const voices = useCatalog((s) => s.voices)
   const health = useCatalog((s) => s.health)
-  const own = voice.engine === 'chatterbox'
+  const own = personalEngine(voice.engine)
   const current = voices.find((v) => v.engine === voice.engine && v.id === voice.voice_id)
 
   return (

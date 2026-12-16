@@ -1,3 +1,6 @@
+export const personalEngine = (id: string) => id === 'chatterbox' || id === 'qwen'
+export const modelName = (id: string) => id === 'qwen' ? 'Qwen3-TTS 0.6B' : 'Chatterbox'
+
 export const deliveryPresets = [
   { label: 'Low', value: 0, hint: 'Restrained' },
   { label: 'Calm', value: 0.2, hint: 'Unhurried' },

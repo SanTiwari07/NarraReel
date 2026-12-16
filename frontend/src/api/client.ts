@@ -147,6 +147,11 @@ export const api = {
   validateProject: (project: unknown) =>
     postJson<Project>('/api/project/validate', { project }),
   guidedText: () => getJson<Record<string, string>>('/api/voices/guided-text'),
+  personalModels: (id: string, signal?: AbortSignal) =>
+    getJson<import('./types').PersonalModels>(`/api/voices/custom/${encodeURIComponent(id)}/models`, signal),
+  saveTranscript: async (id: string, digest: string, text: string) => {
+    await send(`/api/voices/custom/${encodeURIComponent(id)}/transcript`, { ...json({ digest, text }), method: 'PUT' })
+  },
   customVoices: () => getJson<VoiceProfile[]>('/api/voices/custom'),
   checkRecording: async (blob: Blob): Promise<QualityReport> => {
     const form = new FormData()

@@ -5,7 +5,21 @@ NarraReel can narrate in **your own voice** with an energy control (calm to hype
 no training. A voice is a cleaned 10-30 second recording plus a few settings, so it takes seconds to create
 and is a tiny file you can export and share between your own computers.
 
-## Quick start
+## Qwen3-TTS 0.6B Base
+
+The current source checkout also supports English personal voices with [Qwen Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base). On Windows or Linux with Python 3.12 and a compatible NVIDIA driver, run this once from the NarraReel environment.
+
+```sh
+python -m narrareel.engines.qwen_setup
+```
+
+Setup uses a separate Python environment under the NarraReel home directory. Allow 10 GiB free for the runtime and another 3 GiB on the model drive. Setup downloads dependencies and about 2.52 GB of model files. To restore weights alone, run `python -m narrareel prepare qwen`. The worker verifies the pinned SHA-256 hashes before loading and runs inference offline.
+
+Reload the app, choose **My own voice**, then select **Qwen3-TTS 0.6B** in the studio. Check the reference transcript against your actual recording and save corrections. A blank transcript uses speaker embedding only. Compare the same line with both engines before export. Qwen uses the energy setting for audio processing only. For non-English profiles use Chatterbox. Disclose AI narration even when using Qwen, which has no Perth watermark here.
+
+The recommendation favors an English profile on a BF16 NVIDIA GPU with roughly 8 GB VRAM and 16 GB RAM. Before loading, it looks for 4 GiB free GPU memory and 3 GiB available RAM. A smaller machine around 6 GB VRAM and 12 GB RAM can try a short preview if eligible. These are app heuristics. The tested machine was an RTX 5060 Laptop with 8 GB VRAM and 16 GB RAM. Refresh hardware after closing memory-heavy apps. Switching engines releases the previous personal model, so the first preview can take longer.
+
+## Quick start with Chatterbox
 
 ```bash
 pip install "narrareel[clone]"      # the cloning engine (large: PyTorch + the model)
@@ -31,7 +45,7 @@ You can record and save voices **without** the cloning engine installed. Only sp
 - Longer recordings are trimmed to the cleanest 30 seconds. Browser recordings are captured raw (no noise
   suppression or auto-gain), because the clone would copy those effects.
 
-## Models and hardware
+## Chatterbox models and hardware
 
 | Your computer | What happens |
 |---|---|

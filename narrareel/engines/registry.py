@@ -7,12 +7,14 @@ import threading
 
 from ..errors import EngineError, EngineUnavailable
 from ..models import EngineInfo, VoiceInfo, VoiceSelection
+from . import personal
 from .base import TTSEngine
 
 ENGINES: dict[str, str] = {
     "edge": "narrareel.engines.edge:EdgeEngine",
     "kokoro": "narrareel.engines.kokoro:KokoroEngine",
     "chatterbox": "narrareel.engines.chatterbox:ChatterboxEngine",
+    "qwen": "narrareel.engines.qwen:QwenEngine",
 }
 
 _instances: dict[str, TTSEngine] = {}
@@ -40,6 +42,7 @@ def get_engine(engine_id: str) -> TTSEngine:
 
 def reset_instances() -> None:
     """Drop cached engine instances (tests)."""
+    personal.shutdown()
     with _lock:
         _instances.clear()
 

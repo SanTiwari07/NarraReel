@@ -1,3 +1,4 @@
+import { personalEngine } from '../lib/delivery'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { api, customVoiceUrl, watchJob } from '../api/client'
@@ -114,7 +115,12 @@ export function MyVoiceStep() {
   const { voice, patch } = useDraft()
   const toast = useSession((s) => s.toast)
   const installing = useInstall((s) => !!s.progress)
-  const available = !!engine?.status.available
+  const qwen = useCatalog((s) => s.engines.find((e) => e.id === 'qwen')?.status)
+  const qwenReady = !!qwen?.available && !qwen.needs_download
+  const available = !!engine?.status.available || qwenReady
+  const chooseEngine = (language: string) =>
+    language.toLowerCase().split('-')[0] === 'en' && qwenReady &&
+      (voice.engine === 'qwen' || !engine?.status.available) ? 'qwen' : 'chatterbox'
 
   const [profiles, setProfiles] = useState<VoiceProfile[] | null>(null)
   const [stage, setStage] = useState<Stage | null>(null)
@@ -169,8 +175,8 @@ export function MyVoiceStep() {
 
   // someone who picks "My own voice" with exactly one saved voice means that one
   useEffect(() => {
-    if (profiles?.length === 1 && voice.engine !== 'chatterbox') {
-      patch({ voice: { engine: 'chatterbox', voice_id: profiles[0].id } })
+    if (profiles?.length === 1 && !personalEngine(voice.engine)) {
+      patch({ voice: { engine: chooseEngine(profiles[0].language), voice_id: profiles[0].id } })
     }
     // only when the list arrives, not every time the choice changes
   }, [profiles])
@@ -220,7 +226,7 @@ export function MyVoiceStep() {
   const remove = async (p: VoiceProfile) => {
     try {
       await api.deleteVoice(p.id)
-      if (voice.engine === 'chatterbox' && voice.voice_id === p.id) {
+      if (personalEngine(voice.engine) && voice.voice_id === p.id) {
         patch({ voice: { engine: 'edge', voice_id: 'en-US-AvaNeural' } })
       }
       setConfirming(null)
@@ -245,7 +251,7 @@ export function MyVoiceStep() {
     setSaving(true)
     try {
       const r = await api.cloneVoice(rec.blob, name.trim(), consent, language)
-      patch({ voice: { engine: 'chatterbox', voice_id: r.profile.id } })
+      patch({ voice: { engine: chooseEngine(r.profile.language), voice_id: r.profile.id } })
       setName('')
       setConsent(false)
       rec.reset()
@@ -281,7 +287,7 @@ export function MyVoiceStep() {
           <div className="card stack">
             <h2 className="title">Turn on voice cloning</h2>
             <p className="muted">
-              One click. NarraReel downloads what it needs to speak like you, about 3 GB, so it can take several
+              For Chatterbox, NarraReel downloads what it needs to speak like you, about 3 GB, so it can take several
               minutes. You can record your voice while you wait.
             </p>
             {installing ? (
@@ -304,6 +310,14 @@ export function MyVoiceStep() {
               <summary className="field__hint">Rather use the terminal?</summary>
               <CodeWindow title="Terminal">{'pip install "narrareel[clone]"'}</CodeWindow>
             </details>
+            {qwen && !installing && <details>
+              <summary>Qwen3-TTS 0.6B · English on NVIDIA</summary>
+              <p className="field__hint">{qwen.reason}</p>
+              {(qwen.needs_download || qwen.reason?.includes('qwen_setup')) && <>
+                <CodeWindow title="Terminal">{qwen.needs_download ? 'python -m narrareel prepare qwen' : 'python -m narrareel.engines.qwen_setup'}</CodeWindow>
+                <p className="field__hint">Use Python 3.12 in the NarraReel environment. Reload after setup.</p>
+              </>}
+            </details>}
           </div>
         )}
       </div>
@@ -316,13 +330,13 @@ export function MyVoiceStep() {
       <div className="step">
         <header className="step-head">
           <h1 className="display">Pick your voice</h1>
-          <p className="lede">These are the voices you have saved on this computer. Click one to use it.</p>
+          <p className="lede">Choose a recording, then open Voice Studio to compare models for your hardware.</p>
         </header>
         <InstallProgress />
 
         <ul className="saved-list" role="radiogroup" aria-label="Your saved voices">
           {(profiles ?? []).map((p) => {
-            const on = voice.engine === 'chatterbox' && voice.voice_id === p.id
+            const on = personalEngine(voice.engine) && voice.voice_id === p.id
             return (
               <li key={p.id} className={`vtile saved ${on ? 'vtile--on' : ''}`}>
                 <button
@@ -338,7 +352,7 @@ export function MyVoiceStep() {
                   role="radio"
                   aria-checked={on}
                   className="vtile__pick"
-                  onClick={() => patch({ voice: { engine: 'chatterbox', voice_id: p.id } })}
+                  onClick={() => patch({ voice: { engine: chooseEngine(p.language), voice_id: p.id } })}
                 >
                   <span className="vtile__name">{p.name}</span>
                   <span className="vtile__meta">

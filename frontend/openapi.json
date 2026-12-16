@@ -518,6 +518,106 @@
         }
       }
     },
+    "/api/voices/custom/{voice_id}/models": {
+      "get": {
+        "tags": [
+          "voices"
+        ],
+        "summary": "Personal Models",
+        "operationId": "personal_models_api_voices_custom__voice_id__models_get",
+        "parameters": [
+          {
+            "name": "voice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Voice Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Personal Models Api Voices Custom  Voice Id  Models Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/voices/custom/{voice_id}/transcript": {
+      "put": {
+        "tags": [
+          "voices"
+        ],
+        "summary": "Set Transcript",
+        "operationId": "set_transcript_api_voices_custom__voice_id__transcript_put",
+        "parameters": [
+          {
+            "name": "voice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Voice Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QwenTranscript"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Set Transcript Api Voices Custom  Voice Id  Transcript Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/voices/custom/{voice_id}": {
       "delete": {
         "tags": [
@@ -2590,6 +2690,26 @@
           "checks"
         ],
         "title": "QualityReport"
+      },
+      "QwenTranscript": {
+        "properties": {
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Digest"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "digest",
+          "text"
+        ],
+        "title": "QwenTranscript"
       },
       "ScriptWarning": {
         "properties": {

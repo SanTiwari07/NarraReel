@@ -1,3 +1,4 @@
+import { personalEngine } from './lib/delivery'
 import type { Draft } from './state/project'
 
 /** The five things a person decides, in the order they decide them. */
@@ -19,7 +20,7 @@ export interface Screen {
   rail?: boolean
 }
 
-const ownVoice = (d: Draft) => d.voice.engine === 'chatterbox'
+const ownVoice = (d: Draft) => personalEngine(d.voice.engine)
 
 /** One question per screen. Back and Next depend on what was answered before. */
 export function screenFor(pathname: string, d: Draft): Screen | null {

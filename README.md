@@ -93,6 +93,8 @@ your computer.</pre>
 
 Low, Calm, Neutral, Normal and Hype are shortcuts for the energy control. You can also adjust energy continuously. The last two previews stay in the studio until you clear them or leave the step. The selected settings follow the project. Existing projects keep their saved values. The engine can still cache synthesized sentences locally.
 
+**New on main since 2.0.0** — [Qwen3-TTS 0.6B Base](#local-english-narration-with-qwen) joins Chatterbox in Voice Studio. To compare models, keep the script, speed and energy the same, then change only the model for your second take. Use **Reference transcript** to check the exact words in your recording. Leave it blank to use the recording alone.
+
 [Version 2.0.0 source](https://github.com/SanTiwari07/NarraReel/tree/release-2.0.0) · [Agent workflow](#ai-agents-and-automation) · [Voice setup](docs/voice-cloning.md)
 
 ## Screenshots
@@ -201,6 +203,7 @@ Unclear setup instructions count as bugs, and we fix them.
 | `pip install -e ".[offline]"` | Offline voices (Kokoro), no internet needed |
 | `pip install -e ".[align]"` | Precise word timing for any voice (faster-whisper) |
 | `pip install -e ".[clone]"` | Narrate in your own cloned voice (Chatterbox), [details](docs/voice-cloning.md) |
+| `python -m narrareel.engines.qwen_setup` | Install Qwen3-TTS 0.6B Base in a separate environment for English narration on NVIDIA GPUs. Requires Python 3.12 on Windows or Linux. |
 
 </details>
 
@@ -347,7 +350,35 @@ For a captioned vertical video, run `python -m narrareel make script.txt --voice
 
 **Privacy.** Keep media, transcripts, consent records and diagnostic output out of commits and remote prompts. The default Edge voice uses an online service. Choose a local engine explicitly for private text. If an agent is cloud-backed, review what its terminal and file tools may send to its provider.
 
-**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. The supported engines are Chatterbox, Edge and Kokoro. Qwen3-TTS, VoxCPM2 and MOSS Nano remain evaluation candidates.
+**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. The current checkout adds optional Qwen3-TTS 0.6B Base alongside Chatterbox, Edge and Kokoro. The original 2.0.0 tag predates this addition. VoxCPM2 and MOSS Nano remain evaluation candidates.
+
+### Local English narration with Qwen
+
+After the Windows quick start, run this once in PowerShell from the project folder. Allow 10 GiB free for the isolated runtime and another 3 GiB for model files.
+
+```powershell
+.\venv\Scripts\python.exe -m narrareel.engines.qwen_setup
+```
+
+Reload **Voice → My own voice → Open voice studio**. The recommendation considers profile language, installed engines, VRAM and system memory. Existing projects keep their selected engine.
+
+| Your setup | What to try first |
+|---|---|
+| English profile, BF16-capable NVIDIA GPU with about 8 GB VRAM and 16 GB system RAM | Qwen3-TTS 0.6B Base. Tested on an RTX 5060 Laptop. |
+| Limited free memory | Close GPU-heavy apps and select **Refresh hardware**. Before loading Qwen, aim for 4 GiB free VRAM and 3 GiB available system RAM. |
+| Non-English profile or no compatible NVIDIA GPU | Chatterbox. Qwen currently supports English profiles only in NarraReel. |
+
+These are [app recommendations](docs/voice-cloning.md#qwen3-tts-06b-base). Listen to both takes to judge voice similarity. Qwen applies energy changes during audio processing only.
+
+Agents can check the machine and select an approved English profile explicitly. Substitute the exact returned voice reference and use a fresh output directory. If Qwen is unavailable, report the setup issue before changing voices.
+
+```sh
+python -m narrareel doctor --json
+python -m narrareel voices --engine qwen --json
+python -m narrareel speak script.txt --voice qwen:my-voice --energy 0 --timing auto --output ./temp/qwen-01 --json
+```
+
+Keep personal audio and transcripts private. Disclose synthetic narration. Qwen output does not carry Chatterbox's Perth watermark.
 
 ---
 
@@ -375,7 +406,7 @@ second without making the voice sound sped up.
 |---|---|
 | Core, CLI | Python 3.10+, [Typer](https://typer.tiangolo.com/), Pydantic, Pillow |
 | Web app | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn server, React 19 + TypeScript UI built with Vite |
-| Voices | [edge-tts](https://github.com/rany2/edge-tts) (online), [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (offline), [Chatterbox](https://github.com/resemble-ai/chatterbox) (cloning) |
+| Voices | [edge-tts](https://github.com/rany2/edge-tts) (online), [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (offline), [Chatterbox](https://github.com/resemble-ai/chatterbox) and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) (local cloning) |
 | Word timing | Voice engine timings, or [faster-whisper](https://github.com/SYSTRAN/faster-whisper) alignment |
 | Captions and video | ASS subtitles rendered by [ffmpeg](https://ffmpeg.org/) with libass |
 | Quality | pytest, Vitest, ruff, GitHub Actions CI on Linux and Windows |
@@ -404,7 +435,7 @@ than we are.</sub>
 ## Responsible use
 
 Clone only your own voice, or a voice you have explicit permission to use. NarraReel asks at enrollment and records
-the confirmation, keeps the model's inaudible watermark on, and has no "clone from a link" feature. Read
+the confirmation. Chatterbox keeps its Perth watermark enabled. The Qwen integration does not add that watermark. Read
 [docs/voice-cloning.md](docs/voice-cloning.md). Many platforms require labelling AI-generated content, so check
 the current rules of the platform you post on.
 
@@ -458,7 +489,7 @@ to change and how to test it.
 
 NarraReel is [MIT](LICENSE). It stands on [edge-tts](https://github.com/rany2/edge-tts),
 [Kokoro](https://github.com/hexgrad/kokoro) via [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx),
-[Chatterbox](https://github.com/resemble-ai/chatterbox),
+[Chatterbox](https://github.com/resemble-ai/chatterbox), [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS),
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [ffmpeg](https://ffmpeg.org/) and libass, and the
 [Google Fonts](https://fonts.google.com/) families we bundle. Every dependency, model and font with its licence is
 in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). NarraReel started life as "Text2Reel Generator".

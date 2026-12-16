@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, customVoiceUrl } from '../api/client'
 import { Button, QualityBadge, Slider } from '../components/ui'
-import { deliveryName, deliveryPresets } from '../lib/delivery'
+import { personalEngine, modelName, deliveryName, deliveryPresets } from '../lib/delivery'
 import { formatDuration, speedQuality } from '../lib/time'
 import { useCatalog } from '../state/catalog'
 import { useDraft } from '../state/project'
 import { useSession } from '../state/session'
+import { PersonalModel } from './PersonalModel'
 
-type Take = { speed: number; energy: number; audio: Blob }
+type Take = { engine: string; speed: number; energy: number; audio: Blob }
 
 function TakePlayer({ take, label }: { take: Take; label: string }) {
   const player = useRef<HTMLAudioElement>(null)
@@ -27,7 +28,7 @@ function TakePlayer({ take, label }: { take: Take; label: string }) {
 export function SoundStep() {
   const { script, voice } = useDraft()
   // Only compare takes of the same text and speaker. Keep audio out of draft storage.
-  return <VoiceStudio key={JSON.stringify([script, voice])} />
+  return <VoiceStudio key={JSON.stringify([script, voice.voice_id, personalEngine(voice.engine) ? 'personal' : voice.engine])} />
 }
 
 function VoiceStudio() {
@@ -43,9 +44,9 @@ function VoiceStudio() {
   }, [takes])
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
-  const own = voice.engine === 'chatterbox'
+  const own = personalEngine(voice.engine)
   const current = voices.find((v) => v.engine === voice.engine && v.id === voice.voice_id)
-  const selected = (take: Take) => take.energy === energy && take.speed === speed
+  const selected = (take: Take) => take.engine === voice.engine && take.energy === energy && take.speed === speed
   const ready = takes.some(selected)
   const preview = async () => {
     const controller = new AbortController()
@@ -53,7 +54,7 @@ function VoiceStudio() {
     setBusy(true)
     try {
       const audio = await api.voicePreview(script.trim(), { ...voice, speed, energy }, controller.signal)
-      if (!controller.signal.aborted) setTakes((previous) => [{ audio, speed, energy }, ...previous.slice(0, 1)])
+      if (!controller.signal.aborted) setTakes((previous) => [{ audio, speed, energy, engine: voice.engine }, ...previous.slice(0, 1)])
     } catch (e) {
       if (!controller.signal.aborted) toast('error', e instanceof Error ? e.message : 'Preview failed. Please try again.')
     } finally {
@@ -79,6 +80,11 @@ function VoiceStudio() {
           </div>
           <Link className="link-btn" to="/voice">Change voice</Link>
         </div>
+        {own && <PersonalModel busy={busy} onSaved={() => {
+          setTakes((items) => items.filter((take) => take.engine !== 'qwen'))
+          const session = useSession.getState()
+          session.setJob(session.job, null)
+        }} />}
         {own && <div className="studio__reference">
           <span className="field__label">Your recording</span>
           <audio controls preload="none" aria-label="Your original recording" src={customVoiceUrl(voice.voice_id, 'reference.mp3')} />
@@ -93,7 +99,9 @@ function VoiceStudio() {
               </button>
             ))}
           </div>
-          <p className="field__hint">{own
+          <p className="field__hint">{voice.engine === 'qwen'
+            ? 'Qwen follows your reference. Energy adjusts the audio filters after speech generation.'
+            : own
             ? 'For everyday speech, try Low and Neutral at 1×. Energy also changes the audio processing.'
             : 'The effect of energy varies by voice. Online voices send the preview text to the speech provider.'}</p>
         </div>
@@ -136,12 +144,12 @@ function VoiceStudio() {
         </div>
         <div className="studio__takes">
           {takes.map((take) => {
-            const label = deliveryName(take.energy) + ' · ' + take.speed.toFixed(2) + '×'
-            return <div className="studio__take" key={take.energy + '/' + take.speed}>
+            const label = (own ? modelName(take.engine) + ' · ' : '') + deliveryName(take.energy) + ' · ' + take.speed.toFixed(2) + '×'
+            return <div className="studio__take" key={take.engine + '/' + take.energy + '/' + take.speed}>
               <div className="studio__row">
                 <strong>{label}</strong>
                 {selected(take) ? <span className="studio__active">In use</span>
-                  : <button type="button" className="link-btn" onClick={() => patch({ energy: take.energy, speed: take.speed })}>Use settings</button>}
+                  : <button type="button" className="link-btn" onClick={() => patch({ voice: { ...voice, engine: take.engine }, energy: take.energy, speed: take.speed })}>Use settings</button>}
               </div>
               <TakePlayer take={take} label={label} />
             </div>

@@ -15,6 +15,16 @@ export interface ProgressEvent {
   message: string
 }
 
+export interface PersonalModels {
+  hardware: { gpu: string; vram_mib: number; free_vram_mib: number; ram_mib: number; available_ram_mib: number }
+  recommended: 'qwen' | 'chatterbox' | 'none'
+  reason: string
+  chatterbox: boolean
+  qwen: boolean
+  setup: string | null
+  transcript: { digest: string; text: string; draft: boolean } | null
+}
+
 export interface EngineInfo {
   id: string
   display_name: string

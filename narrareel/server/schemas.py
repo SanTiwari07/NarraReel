@@ -16,6 +16,11 @@ from ..project import ProjectConfig
 from ..voices import QualityReport, VoiceProfile
 
 
+class QwenTranscript(BaseModel):
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    text: str = Field(max_length=2000)
+
+
 class HealthResponse(BaseModel):
     version: str
     ffmpeg: bool
