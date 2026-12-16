@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -27,11 +28,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        # Match the Windows build used for local render validation.
+        run: |
+          choco install ffmpeg --version=9.0.2 -y --no-progress --allow-downgrade
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ffmpeg -version
       - run: python -m pip install -e ".[dev]"
       - run: ruff check narrareel tests scripts
       - name: Tests (no network, no models)
-        run: pytest -m "not network and not models"
+        run: pytest -v -m "not network and not models"
 
   licenses:
     runs-on: ubuntu-latest
