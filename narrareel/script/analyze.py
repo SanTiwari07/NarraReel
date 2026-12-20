@@ -141,8 +141,14 @@ def _split_line(line: str) -> list[tuple[int, int]]:
                 continue
             if word_l in _SPLIT_IF_CAPITAL and not (nxt and nxt.isupper()):
                 continue
-            if re.fullmatch(r"[A-Z]\.", word.rstrip("\"'”’)]")) and nxt and nxt.isupper():
-                continue  # initials: "J. K. Rowling"
+            initial = word.rstrip("\"'”’)]")
+            if (
+                len(initial) == 2
+                and initial[0].isalpha()
+                and initial[0].isupper()
+                and nxt and nxt.isupper()
+            ):
+                continue  # initials: "J. K. Rowling", "А. С. Пушкин"
             if re.fullmatch(r"\d+\.", word_l) and line[start:ws + 1].strip() == "" and nxt:
                 continue  # list marker: "1. First"
         spans.append((start, end))
