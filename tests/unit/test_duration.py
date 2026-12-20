@@ -136,6 +136,7 @@ def test_default_cps_per_language():
     assert d.default_cps("en") == 14.0
     assert d.default_cps("hi") == 12.0
     assert d.default_cps("ta") == 11.8
+    assert d.default_cps("ru") == 13.6
     assert d.default_cps("unknown") == d.FALLBACK_CPS
 
 
@@ -143,6 +144,13 @@ def test_tamil_script_gets_the_tamil_rate(tmp_path, monkeypatch):
     monkeypatch.setenv("NARRAREEL_HOME", str(tmp_path))
     a = analyze_script("வணக்கம் உலகம். இது ஒரு சோதனை.")
     assert d.get_cps("edge:x", a.language_hint) == (11.8, "default")
+
+
+def test_russian_duration_uses_the_measured_speech_rate():
+    a = analyze_script("Утром мы вышли из дома и пошли к реке.")
+    estimate = d.estimate(a)
+    assert estimate.speech_seconds == pytest.approx(a.char_count / 13.6)
+    assert estimate.total_seconds == pytest.approx(estimate.speech_seconds + d.pause_seconds(a))
 
 
 def test_calibration_roundtrip(tmp_path, monkeypatch):

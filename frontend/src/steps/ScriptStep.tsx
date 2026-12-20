@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { formatDuration } from '../lib/time'
+import { SCRIPT_GUIDES } from '../lib/scripts'
 import { useDraft } from '../state/project'
 import { useScriptInfo } from '../state/scriptInfo'
 import { useSession } from '../state/session'
@@ -17,6 +18,7 @@ export function ScriptStep() {
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const [dragging, setDragging] = useState(false)
   const a = analysis.data
+  const guide = SCRIPT_GUIDES.find((g) => g.code === a?.language_hint)
 
   // the box grows with the script, so the page is the only thing that scrolls
   useLayoutEffect(() => {
@@ -105,9 +107,9 @@ export function ScriptStep() {
 
       {analysis.error && <Banner tone="error" title="Could not read the script">{analysis.error}</Banner>}
 
-      {a?.language_hint === 'hi' && (
-        <Banner tone="info" title="Your script is in Hindi">
-          Choose a voice that speaks Hindi next. On the captions step, pick Noto Sans Devanagari so every letter shows.
+      {guide && (
+        <Banner tone="info" title={`Suggested language · ${guide.language}`}>
+          Choose a voice that speaks your language. For {guide.language} captions, try {guide.font}.
         </Banner>
       )}
 

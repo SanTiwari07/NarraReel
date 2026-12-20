@@ -17,7 +17,7 @@
     "@fontsource/jetbrains-mono": "^5.3.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.5",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
@@ -29,7 +29,7 @@
     "jsdom": "^29.1.1",
     "openapi-typescript": "^7.13.0",
     "typescript": "^5.9.3",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "vitest": "^5.0.3"
   }
 }

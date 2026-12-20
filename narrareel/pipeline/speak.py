@@ -180,7 +180,7 @@ def _word_timings(
 
 
 def _align_language(analysis: ScriptAnalysis) -> str | None:
-    return {"en": "en", "hi": "hi"}.get(analysis.language_hint)
+    return analysis.language_hint if analysis.language_hint in {"en", "hi", "ta", "ru"} else None
 
 
 # -------------------------------------------------------------------- main

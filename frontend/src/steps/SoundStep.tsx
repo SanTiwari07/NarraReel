@@ -75,7 +75,7 @@ function VoiceStudio() {
       <section className="card stack stack--lg" aria-label="Voice settings">
         <div className="studio__row">
           <div>
-            <div className="studio__caption">{own ? 'Personal voice · Local' : current?.offline ? 'Offline voice' : 'Online voice'}</div>
+            <div className="studio__caption">{voice.engine === 'ollama' ? 'Ollama speech' : own ? 'Personal voice · Local' : current?.offline ? 'Offline voice' : 'Online voice'}</div>
             <strong>{current?.name ?? voice.voice_id}</strong>
           </div>
           <Link className="link-btn" to="/voice">Change voice</Link>
@@ -99,7 +99,9 @@ function VoiceStudio() {
               </button>
             ))}
           </div>
-          <p className="field__hint">{voice.engine === 'qwen'
+          <p className="field__hint">{voice.engine === 'ollama'
+            ? 'Text goes to your configured speech server. NarraReel adjusts speed and energy after generation.'
+            : voice.engine === 'qwen'
             ? 'Qwen follows your reference. Energy adjusts the audio filters after speech generation.'
             : own
             ? 'For everyday speech, try Low and Neutral at 1×. Energy also changes the audio processing.'

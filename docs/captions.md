@@ -1,6 +1,6 @@
 # Captions style guide
 
-NarraReel ships ten caption presets. Each one is a JSON file in `narrareel/presets/styles/`, and every
+NarraReel ships eleven caption presets. Each one is a JSON file in `narrareel/presets/styles/`, and every
 value in it can be changed for a single run with `--set`. This page shows what each preset looks like, when it
 works well, and which tweaks are worth trying.
 
@@ -67,6 +67,14 @@ Large black type with a thick outline and a yellow word that pops in. This is th
 Shorts because it stays readable on almost any background. Change the highlight with
 `--set colors.highlight=#00E5FF`, or shorten the lines with `--set layout.words_per_chunk=2`.
 
+### `comic`
+
+![Comic captions with the spoken word in yellow, a black outline and a red shadow](assets/captions/comic.png)
+
+Bangers lettering bounces into place three words at a time. A thick black outline and red shadow keep
+the yellow spoken word visible over busy footage. Try this style for punchlines or action clips.
+Use `--set animation.in=none` to keep the highlight and skip the bounce.
+
 ### `one-word`
 
 ![one-word](assets/captions/one-word.png)
@@ -122,6 +130,16 @@ colour with `--set highlight.box_color=#7CFF6B`.
 
 Use `--font` to swap the typeface without touching the rest of the look, for example
 `--font caveat-brush-regular`. List the bundled fonts with `narrareel fonts`.
+
+Choose a font that covers your script. These bundled fonts also cover Latin letters, so you can mix
+English names into the same caption. When the text includes combining marks, NarraReel turns off
+extra letter spacing so vowel signs and other marks stay attached to their letters.
+
+| Script | Font | Preview |
+|---|---|---|
+| Tamil | Noto Sans Tamil Bold | `narrareel preview script.txt --font noto-sans-tamil-bold -o tamil.png` |
+| Hindi (Devanagari) | Noto Sans Devanagari Bold | `narrareel preview script.txt --font noto-sans-devanagari-bold -o hindi.png` |
+| Russian (Cyrillic) | Montserrat Black | `narrareel preview script.txt --font montserrat-black -o russian.png` |
 
 Two things to keep in mind:
 

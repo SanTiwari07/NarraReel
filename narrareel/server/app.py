@@ -16,6 +16,7 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import asdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -53,6 +54,7 @@ from ..pipeline.speak import preview_audio
 from ..project import ProjectConfig
 from ..script import analyze_script, format_duration, parse_duration, plan
 from ..script import duration as dur
+from ..script.analyze import spoken_char_count
 from . import schemas as S
 
 log = logging.getLogger("narrareel.server")
@@ -67,6 +69,8 @@ DOWNLOADABLE = {
 SAMPLE_TEXT = {
     "en": "Every great video starts with a simple idea.",
     "hi": "नमस्ते, यह मेरी आवाज़ का एक छोटा सा नमूना है।",
+    "ta": "ஒவ்வொரு சிறந்த காணொளியும் ஒரு எளிய யோசனையில் தொடங்குகிறது.",
+    "ru": "Каждое отличное видео начинается с простой идеи.",
 }
 
 
@@ -200,13 +204,16 @@ def create_app(
 
     # ------------------------------------------------------------- engines
 
-    def check_personal(engine: str) -> None:
-        if demo and engine in {"chatterbox", "qwen"}:
-            raise HTTPException(403, "Personal voices are disabled in the public demo.")
+    # A public demo must not expose or send requests to the operator's private speech server.
+    private_engines = frozenset({"chatterbox", "qwen", "ollama"}) if demo else frozenset()
+
+    def check_voice_engine(engine: str) -> None:
+        if engine in private_engines:
+            raise HTTPException(403, "This voice engine is disabled in the public demo.")
 
     @app.get("/api/engines", tags=["voices"])
     def engines() -> list[dict[str, Any]]:
-        return [i.model_dump() for i in registry.available_engines()]
+        return [i.model_dump() for i in registry.available_engines(exclude=private_engines)]
 
     @app.post("/api/engines/{engine_id}/prepare", response_model=S.TaskCreated, tags=["voices"])
     def prepare_engine(engine_id: str) -> S.TaskCreated:
@@ -278,33 +285,34 @@ def create_app(
     @app.get("/api/voices", tags=["voices"])
     def voices(engine: str | None = None, language: str | None = None) -> list[dict[str, Any]]:
         if engine:
-            check_personal(engine)
-        return [v.model_dump() | {"ref": v.ref} for v in registry.list_voices(engine, language)
-                if not (demo and v.custom)]
+            check_voice_engine(engine)
+        found = registry.list_voices(engine, language, exclude=private_engines)
+        return [v.model_dump() | {"ref": v.ref} for v in found if not (demo and v.custom)]
 
     @app.get("/api/voices/{engine}/{voice_id}/sample", tags=["voices"])
     def voice_sample(engine: str, voice_id: str) -> Response:
         from ..audio.process import encode_mp3, write_wav
 
-        check_personal(engine)
+        check_voice_engine(engine)
         eng = registry.get_engine(engine)
         info = eng.get_voice(voice_id)
-        lang = "hi" if info and info.language.lower().startswith("hi") else "en"
+        lang = info.language.lower().split("-")[0] if info else "en"
+        text = SAMPLE_TEXT.get(lang, SAMPLE_TEXT["en"])
         cache = config.cache_dir() / "voice_samples"
         cache.mkdir(parents=True, exist_ok=True)
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{engine}__{voice_id}")
-        if eng.capabilities.cloning:
-            identity = eng.cache_voice_key(VoiceSelection(engine=engine, voice_id=voice_id))
-            safe = hashlib.sha256(f"{engine}/{eng.version}/{identity}".encode()).hexdigest()
+        selection = VoiceSelection(engine=engine, voice_id=voice_id)
+        key = json.dumps([engine, eng.version, eng.cache_voice_key(selection), text])
+        safe = hashlib.sha256(key.encode()).hexdigest()
         mp3 = cache / f"{safe}.mp3"
         if not mp3.is_file():
-            audio = preview_audio(
-                SAMPLE_TEXT[lang], VoiceSelection(engine=engine, voice_id=voice_id), max_sentences=1
-            )
-            wav = cache / f"{safe}.wav"
-            write_wav(wav, audio)
-            encode_mp3(wav, mp3, "128k")
-            wav.unlink(missing_ok=True)
+            audio = preview_audio(text, selection, max_sentences=1, engine=eng)
+            # Publish only complete samples, even if two tabs request the same voice.
+            with TemporaryDirectory(dir=cache) as tmp:
+                wav, encoded = Path(tmp) / "sample.wav", Path(tmp) / "sample.mp3"
+                write_wav(wav, audio)
+                encode_mp3(wav, encoded, "128k")
+                if not mp3.is_file():
+                    encoded.replace(mp3)
         return FileResponse(mp3, media_type="audio/mpeg")
 
     # ------------------------------------------------------- voice cloning
@@ -409,7 +417,7 @@ def create_app(
         sentences = []
         for s in a.sentences:
             toks = a.tokens[s.token_start : s.token_end]
-            chars = sum(1 for t in toks for ch in t.text if ch.isalnum())
+            chars = spoken_char_count(toks)
             sentences.append(
                 S.SentenceInfo(
                     idx=s.idx, text=s.text, words=len(toks), seconds=chars / cps,
@@ -444,7 +452,7 @@ def create_app(
 
         from ..audio.process import encode_mp3, write_wav
 
-        check_personal(req.voice.engine)
+        check_voice_engine(req.voice.engine)
         audio = preview_audio(req.text, req.voice, max_sentences=2)
         key = hashlib.sha1(np.ascontiguousarray(audio).tobytes()).hexdigest()[:12]
         folder = config.cache_dir() / "voice_previews"
@@ -573,7 +581,7 @@ def create_app(
 
     @app.post("/api/jobs", response_model=S.JobCreated, tags=["jobs"])
     def create_job(req: S.JobRequest) -> S.JobCreated:
-        check_personal(req.project.voice.engine)
+        check_voice_engine(req.project.voice.engine)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         resolve_style(req.project.captions.preset, req.project.captions.overrides,
@@ -627,7 +635,7 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/rerender", response_model=S.JobCreated, tags=["jobs"])
     def rerender(job_id: str, req: S.JobRequest) -> S.JobCreated:
-        check_personal(req.project.voice.engine)
+        check_voice_engine(req.project.voice.engine)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         return S.JobCreated(job_id=runner.submit_video(req.project, reuse_from=job_id).id)
@@ -679,8 +687,9 @@ def create_app(
             return JSONResponse(
                 {
                     "message": "NarraReel API is running, but the web app is not built.",
-                    "hint": "Run `npm run build` in frontend/ or use `narrareel serve --dev` "
-                    "with the Vite dev server. API docs: /api/docs",
+                    "hint": "Run `npm ci` and `npm run build:wheel` in frontend/, then restart "
+                    "NarraReel. For development, use `narrareel serve --dev` with the Vite dev "
+                    "server. API docs: /api/docs",
                 }
             )
 

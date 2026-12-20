@@ -9,12 +9,15 @@ import json
 import os
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 
 from narrareel.audio import ffmpeg as ff
+from narrareel.captions.formats import get_format
 from narrareel.captions.styles import list_styles
 from narrareel.pipeline.make import preview_frame
 from narrareel.project import ProjectConfig
+from narrareel.script import analyze_script
+from narrareel.timing.estimate import estimate_script_timings
 
 from .test_make import SCRIPT
 
@@ -95,6 +98,25 @@ def test_presets_look_different_from_each_other():
     for i, a in enumerate(ids):
         for b in ids[i + 1 :]:
             assert distance(hashes[a], hashes[b]) > 0, f"{a} and {b} render identically"
+
+
+def test_comic_bounce_stays_inside_reels_safe_zone():
+    fmt = get_format("reels")
+    project = ProjectConfig.model_validate({
+        "script": "Unbelievable superpower revealed!", "format": fmt.id, "captions": {"preset": "comic"},
+    })
+    words, _ = estimate_script_timings(analyze_script(project.script))
+    # The 150 ms bounce peaks 90 ms into the first word.
+    png = preview_frame(project, at=words[0].start + 0.09)
+    frame = Image.open(io.BytesIO(png)).convert("RGB")
+    backdrop = Image.new("RGB", frame.size, frame.getpixel((0, 0)))
+    bounds = ImageChops.difference(frame, backdrop).getbbox()
+    assert bounds, "Comic preview is blank"
+    left, top, right, bottom = bounds
+    assert left >= frame.width * (1 - fmt.max_text_width) / 2
+    assert right <= frame.width * (1 - fmt.safe_zone["right"])
+    assert top >= frame.height * fmt.safe_zone["top"]
+    assert bottom <= frame.height * (1 - fmt.safe_zone["bottom"])
 
 
 def test_tolerance_catches_small_style_regressions():

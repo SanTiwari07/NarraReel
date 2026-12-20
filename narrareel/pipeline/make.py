@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import shutil
 import threading
@@ -22,6 +23,7 @@ from ..captions.formats import get_format
 from ..captions.srt import build_srt
 from ..captions.styles import resolve_style
 from ..engines.base import TTSEngine
+from ..engines.registry import get_engine
 from ..errors import NarraReelError, ScriptError
 from ..jobs.workspace import Workspace
 from ..models import ProgressEvent, WordTiming
@@ -112,6 +114,15 @@ def _read_words(ws: Workspace) -> list[WordTiming]:
     return [WordTiming.model_validate(w) for w in ws.read_json("words.json")]
 
 
+def _narration_key(project: ProjectConfig, engine: TTSEngine, loudness: float) -> str:
+    """A restyle can reuse narration only if all speech inputs still match."""
+    inputs = [
+        project.script, project.voice.model_dump(), project.duration.model_dump(),
+        loudness, engine.version, engine.cache_voice_key(project.voice),
+    ]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
 def make_video(
     project: ProjectConfig,
     workspace: Workspace | Path,
@@ -136,12 +147,20 @@ def make_video(
     style = resolve_style(project.captions.preset, project.captions.overrides, project.captions.font)
 
     # ---- narration
-    if reuse_audio and ws.file("voice.wav").is_file() and ws.file("words.json").is_file():
+    engine = engine or get_engine(project.voice.engine)
+    loudness = project.export.loudness_lufs
+    if loudness is None:
+        loudness = config.load_settings().loudness_lufs
+    narration_key = _narration_key(project, engine, loudness)
+    stored = ws.read_json("project.json") if reuse_audio and ws.file("project.json").is_file() else {}
+    if (
+        reuse_audio and all(ws.file(name).is_file() for name in ("voice.wav", "voice.mp3", "words.json"))
+        and stored.get("narration_key") == narration_key
+    ):
         _stage(progress, "voice", 0.65, "Reusing narration")
         words = _read_words(ws)
         samples, sr = read_wav(ws.file("voice.wav"))
         duration = samples.size / sr
-        stored = ws.read_json("project.json") if ws.file("project.json").is_file() else {}
         target_met, note = stored.get("target_met"), stored.get("note")
     else:
         d = project.duration
@@ -152,7 +171,7 @@ def make_video(
             target_seconds=d.target_seconds,
             pause_scale=d.pause_scale,
             plan_option="speed_only" if d.option == "speed_only" else "adjust_delivery",
-            loudness=project.export.loudness_lufs,
+            loudness=loudness,
             progress=_stage_progress(progress, 0.0, 0.65),
             cancel=cancel,
             engine=engine,
@@ -162,6 +181,7 @@ def make_video(
         target_met, note = result.target_met, result.note
         ws_proj = ws.read_json("project.json")
         ws_proj["note"] = note
+        ws_proj["narration_key"] = narration_key
         ws.write_json("project.json", ws_proj)
 
     # ---- captions

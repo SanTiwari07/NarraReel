@@ -13,6 +13,7 @@ import io
 import json
 import re
 import shutil
+import string
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -119,7 +120,7 @@ def _user_fonts() -> list[FontInfo]:
             FontInfo(
                 id=f"user-{slug(path.stem)}", family=family, style=style, weight=weight, path=path,
                 ass_family=family, ass_bold=style.lower().startswith("bold"),
-                license="user-supplied", tags=("yours",), scripts=("latin",), user=True,
+                license="user-supplied", tags=("yours",), scripts=supported_scripts(path), user=True,
             )
         )  # fmt: skip
     return out
@@ -166,12 +167,30 @@ def add_user_font(data: bytes, filename: str) -> FontInfo:
 # ----------------------------------------------------------------- coverage
 
 
+# Test common letters and vowel signs to avoid matching shared punctuation alone.
+# Missing-glyph warnings still check the actual text, including uncommon characters.
+RUSSIAN_LETTERS = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+_SCRIPT_SAMPLES = {
+    "latin": string.ascii_letters,
+    "cyrillic": RUSSIAN_LETTERS + RUSSIAN_LETTERS.lower(),
+    "devanagari": "अआइईउऊऋएऐओऔकखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहािीुूृेैोौं्",
+    "tamil": "அஆஇஈஉஊஎஏஐஒஓஔகஙசஞடணதநபமயரலவழளறனாிீுூெேைொோௌ்",
+}
+
+
+def supported_scripts(path: Path) -> tuple[str, ...]:
+    """Script hints for the font picker, inferred from the font's Unicode mappings."""
+    cmap = _cmap(str(path))
+    return tuple(name for name, sample in _SCRIPT_SAMPLES.items() if cmap.issuperset(map(ord, sample)))
+
+
 @lru_cache(maxsize=64)
 def _cmap(path: str) -> frozenset[int]:
     from fontTools.ttLib import TTFont
 
     try:
-        return frozenset(TTFont(path, lazy=True).getBestCmap().keys())
+        with TTFont(path, lazy=True) as font:
+            return frozenset(font.getBestCmap().keys())
     except Exception:
         return frozenset()
 

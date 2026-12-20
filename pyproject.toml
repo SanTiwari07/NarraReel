@@ -49,8 +49,10 @@ dev = [
     "pytest-cov",
     "ruff",
     "pip-licenses",
-    "httpx>=0.27",
+    "httpx>=0.27; python_version < '3.11'",
+    "httpx2>=2.18.1; python_version >= '3.11'",
     "fastapi>=0.110",
+    "uvicorn>=0.29",
     "python-multipart>=0.0.9",
     "sse-starlette>=2",
     "jsonschema>=4",
@@ -64,10 +66,12 @@ Issues = "https://github.com/SanTiwari07/NarraReel/issues"
 [project.scripts]
 narrareel = "narrareel.cli:app"
 
+[tool.hatch.build]
+# The release wheel is built from the sdist. Both need the git-ignored production UI.
+artifacts = ["narrareel/server/static/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["narrareel"]
-# the built web app is git-ignored but must ship in the wheel
-artifacts = ["narrareel/server/static/**"]
 
 [tool.hatch.build.targets.sdist]
 include = ["narrareel", "README.md", "LICENSE", "THIRD_PARTY_LICENSES.md"]

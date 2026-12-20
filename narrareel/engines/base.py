@@ -33,6 +33,10 @@ class TTSEngine(ABC):
     #: how many sentences the pipeline may synthesize at the same time
     max_parallel: int = 1
 
+    def configuration_current(self) -> bool:
+        """Whether the registry can keep using this instance for new jobs."""
+        return True
+
     @abstractmethod
     def status(self) -> EngineStatus: ...
 

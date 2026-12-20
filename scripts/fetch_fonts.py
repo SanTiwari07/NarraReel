@@ -50,7 +50,7 @@ FAMILIES: list[Family] = [
         Face("Black", 900, "Montserrat[wght].ttf", {"wght": 900}, ["bold", "popular"]),
         Face("ExtraBold", 800, "Montserrat[wght].ttf", {"wght": 800}, ["bold"]),
         Face("Bold", 700, "Montserrat[wght].ttf", {"wght": 700}, ["bold", "clean"]),
-    ]),
+    ], scripts=["latin", "cyrillic"]),
     Family("Anton", "ofl/anton", "OFL.txt", [
         Face("Regular", 400, "Anton-Regular.ttf", None, ["bold"])]),
     Family("Bebas Neue", "ofl/bebasneue", "OFL.txt", [
@@ -58,9 +58,10 @@ FAMILIES: list[Family] = [
     Family("Poppins", "ofl/poppins", "OFL.txt", [
         Face("Bold", 700, "Poppins-Bold.ttf", None, ["clean", "bold"]),
         Face("SemiBold", 600, "Poppins-SemiBold.ttf", None, ["clean"]),
-    ]),
+    ], scripts=["latin", "devanagari"]),
     Family("Oswald", "ofl/oswald", "OFL.txt", [
-        Face("Bold", 700, "Oswald[wght].ttf", {"wght": 700}, ["bold"])]),
+        Face("Bold", 700, "Oswald[wght].ttf", {"wght": 700}, ["bold"])],
+        scripts=["latin", "cyrillic"]),
     Family("Archivo Black", "ofl/archivoblack", "OFL.txt", [
         Face("Regular", 400, "ArchivoBlack-Regular.ttf", None, ["bold"])]),
     Family("Bangers", "ofl/bangers", "OFL.txt", [
@@ -74,16 +75,22 @@ FAMILIES: list[Family] = [
     Family("Caveat Brush", "ofl/caveatbrush", "OFL.txt", [
         Face("Regular", 400, "CaveatBrush-Regular.ttf", None, ["handwritten"])]),
     Family("Inter", "ofl/inter", "OFL.txt", [
-        Face("Bold", 700, "Inter[opsz,wght].ttf", {"wght": 700, "opsz": 14}, ["clean"])]),
+        Face("Bold", 700, "Inter[opsz,wght].ttf", {"wght": 700, "opsz": 14}, ["clean"])],
+        scripts=["latin", "cyrillic"]),
     Family("Rubik", "ofl/rubik", "OFL.txt", [
-        Face("Bold", 700, "Rubik[wght].ttf", {"wght": 700}, ["clean", "fun"])]),
+        Face("Bold", 700, "Rubik[wght].ttf", {"wght": 700}, ["clean", "fun"])],
+        scripts=["latin", "cyrillic"]),
     Family("Kanit", "ofl/kanit", "OFL.txt", [
         Face("Bold", 700, "Kanit-Bold.ttf", None, ["bold"])]),
     Family("Roboto Condensed", "ofl/robotocondensed", "OFL.txt", [
-        Face("Bold", 700, "RobotoCondensed[wght].ttf", {"wght": 700}, ["clean", "bold"])]),
+        Face("Bold", 700, "RobotoCondensed[wght].ttf", {"wght": 700}, ["clean", "bold"])],
+        scripts=["latin", "cyrillic"]),
     Family("Noto Sans Devanagari", "ofl/notosansdevanagari", "OFL.txt", [
         Face("Bold", 700, "NotoSansDevanagari[wdth,wght].ttf", {"wght": 700, "wdth": 100},
              ["multilingual", "bold"])], scripts=["devanagari", "latin"]),
+    Family("Noto Sans Tamil", "ofl/notosanstamil", "OFL.txt", [
+        Face("Bold", 700, "NotoSansTamil[wdth,wght].ttf", {"wght": 700, "wdth": 100},
+             ["multilingual", "bold"])], scripts=["tamil", "latin"]),
 ]  # fmt: skip
 
 
