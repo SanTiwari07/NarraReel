@@ -101,16 +101,24 @@ def clean_jobs(
     max_age_days: float = 7.0,
     base: Path | None = None,
     now: float | None = None,
+    *,
+    dry_run: bool = False,
 ) -> list[Path]:
-    """Delete jobs that are BOTH beyond the newest ``keep`` and older than ``max_age_days``."""
+    """Delete jobs beyond the newest ``keep`` and at least ``max_age_days`` old.
+
+    A dry run returns the same candidates without deleting them.
+    """
     keep = config.load_settings().keep_jobs if keep is None else keep
     now = time.time() if now is None else now
+    if dry_run and base is None:
+        base = config.data_dir() / "jobs"
     removed: list[Path] = []
     for index, job in enumerate(list_jobs(base)):
         if index < keep:
             continue
         age_days = (now - job.stat().st_mtime) / 86400
         if age_days >= max_age_days:
-            shutil.rmtree(job, ignore_errors=True)
+            if not dry_run:
+                shutil.rmtree(job, ignore_errors=True)
             removed.append(job)
     return removed

@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 from typer.testing import CliRunner
@@ -170,6 +171,63 @@ def test_doctor_json():
 def test_clean_runs():
     res = runner.invoke(app, ["clean"])
     assert res.exit_code == 0 and "Removed 0 old job folders" in res.output
+
+
+def test_clean_dry_run_matches_real_cleanup_and_preserves_files(tmp_path, monkeypatch):
+    now = 1_800_000_000.0
+    monkeypatch.setattr("time.time", lambda: now)
+    home = tmp_path / "home"
+    jobs = home / "jobs"
+    ages = {6: 60, 5: 20, 4: 8, 3: 1, 2: 7, 1: 30}
+    names = {number: f"2026-01-{number:02d}_120000_000000" for number in ages}
+    for number, age in ages.items():
+        job = jobs / names[number]
+        job.mkdir(parents=True)
+        (job / "project.json").write_text("synthetic project", encoding="utf-8")
+        stamp = now - age * 86400
+        os.utime(job, (stamp, stamp))
+    cache = home / "cache" / "sentences" / "ab"
+    cache.mkdir(parents=True)
+    for name, age in (("fresh.npz", 29), ("boundary.npz", 30), ("stale.npz", 31), ("keep.txt", 60)):
+        path = cache / name
+        path.write_bytes(b"synthetic clip")
+        stamp = now - age * 86400
+        os.utime(path, (stamp, stamp))
+
+    def snapshot():
+        return {
+            str(path.relative_to(home)): (path.read_bytes() if path.is_file() else None, path.stat().st_mtime_ns)
+            for path in home.rglob("*")
+        }
+
+    before = snapshot()
+    preview = runner.invoke(app, ["clean", "--dry-run", "--keep", "3", "--days", "7"])
+    assert preview.exit_code == 0, preview.output
+    assert "2 old job folders" in preview.output and "1 cached sentence" in preview.output
+    assert "Nothing was removed" in preview.output
+    for number, name in names.items():
+        assert (name in preview.output) == (number in (1, 2))
+    assert snapshot() == before
+
+    removed = runner.invoke(app, ["clean", "--keep", "3", "--days", "7"])
+    assert removed.exit_code == 0, removed.output
+    assert "Removed 2 old job folders and 1 cached sentences." in removed.output
+    assert {path.name for path in jobs.iterdir()} == {names[i] for i in (3, 4, 5, 6)}
+    assert {path.name for path in cache.iterdir()} == {"fresh.npz", "boundary.npz", "keep.txt"}
+
+
+@pytest.mark.parametrize("chosen_storage", [False, True])
+def test_clean_dry_run_does_not_create_missing_storage(tmp_path, monkeypatch, chosen_storage):
+    home = tmp_path / "home"
+    chosen = tmp_path / "chosen"
+    if chosen_storage:
+        monkeypatch.setenv("NARRAREEL_MODEL_DIR", str(chosen))
+    assert not home.exists() and not chosen.exists()
+    res = runner.invoke(app, ["clean", "--dry-run"])
+    assert res.exit_code == 0, res.output
+    assert "0 old job folders" in res.output and "0 cached sentences" in res.output
+    assert "Nothing was removed" in res.output
+    assert not home.exists() and not chosen.exists()
 
 
 @pytest.mark.skipif(not ff.available(), reason="ffmpeg not installed")

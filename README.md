@@ -308,7 +308,13 @@ narrareel speak script.txt --target 60s                 # narration, word timing
 narrareel clone me.wav --name "My voice" --i-have-consent
 narrareel make script.txt --voice chatterbox:my-voice --energy 0.8 -o reel.mp4
 narrareel styles                                        # also: fonts, formats
+narrareel clean --dry-run --keep 3 --days 7               # preview cleanup candidates
 ```
+
+`clean --dry-run` lists eligible job folder names and counts stale cached sentences. It keeps
+every file and creates no storage folders. Jobs must be outside the newest `--keep` jobs and
+at least `--days` old. Cached sentences use a separate 30-day cutoff. Omit `--dry-run` to perform
+the cleanup with the same selection rules.
 
 Every command has `--help`, and most take `--json` for automation.
 
