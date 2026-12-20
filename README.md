@@ -111,7 +111,7 @@ These images show the earlier interface. In 2.1, open Voice Studio from the Voic
   <img src="docs/assets/presets.png" alt="Caption presets: bold-pop, highlighter, karaoke, neon, one-word, keyword-emphasis, boxed, typewriter, minimal, subtitle-classic" width="720">
 </p>
 
-<p align="center"><sub>Ten caption presets, all rendered from the same word timings.</sub></p>
+<p align="center"><sub>Ten of the eleven caption presets, all rendered from the same word timings.</sub></p>
 
 ---
 
@@ -138,7 +138,7 @@ already wrote**. It does not generate your content for you.
     <td width="50%" valign="top">
       <h3>Captions that keep people watching</h3>
       Highlight words with native, aligned or estimated timing.
-      10 presets, 19 bundled fonts, a live preview, and a transparent overlay export for your editor.
+      11 presets, 20 bundled fonts, a live preview, and a transparent overlay export for your editor.
     </td>
     <td width="50%" valign="top">
       <h3>Open and local</h3>
@@ -180,8 +180,9 @@ python -m narrareel serve --open
 
 Open [the local app](http://127.0.0.1:8765/) if the browser doesn't appear. For CLI-only use, install the Python package in an activated environment with `python -m pip install -e .` and skip the frontend build. Optional voice engines and alignment require their own extras below.
 
-Stuck at any step? [Open an issue](https://github.com/SanTiwari07/NarraReel/issues/new/choose) and tell us where.
-Unclear setup instructions count as bugs, and we fix them.
+Stuck at any step? The [troubleshooting guide](docs/troubleshooting.md) covers missing ffmpeg filters,
+busy ports, offline voices and a missing web app. If you're still stuck,
+[open an issue](https://github.com/SanTiwari07/NarraReel/issues/new/choose) and tell us where.
 
 <details>
 <summary><b>Installing ffmpeg</b></summary>
@@ -201,6 +202,7 @@ Unclear setup instructions count as bugs, and we fix them.
 | Extra | What it adds |
 |---|---|
 | `pip install -e ".[offline]"` | Offline voices (Kokoro), no internet needed |
+| `ollama pull phonon` | [Local speech with Ollama](#local-speech-with-ollama) on a supported Mac, or connect another compatible speech server |
 | `pip install -e ".[align]"` | Precise word timing for any voice (faster-whisper) |
 | `pip install -e ".[clone]"` | Narrate in your own cloned voice (Chatterbox), [details](docs/voice-cloning.md) |
 | `python -m narrareel.engines.qwen_setup` | Install Qwen3-TTS 0.6B Base in a separate environment for English narration on NVIDIA GPUs. Requires Python 3.12 on Windows or Linux. |
@@ -248,7 +250,7 @@ Released packages will include the built app already.
 <a id="caption-styles"></a>
 ## Caption styles
 
-Ten presets designed for short video. Pick one with `--style <id>`, or list them with `narrareel styles`.
+Eleven presets designed for short video. Pick one with `--style <id>`, or list them with `narrareel styles`.
 
 <table>
   <tr>
@@ -271,10 +273,17 @@ Ten presets designed for short video. Pick one with `--style <id>`, or list them
     <td align="center"><img src="docs/assets/captions/minimal.png" alt="minimal caption style" width="360"><br><code>minimal</code><br><sub>Small white text, no highlight</sub></td>
     <td align="center"><img src="docs/assets/captions/subtitle-classic.png" alt="subtitle-classic caption style" width="360"><br><code>subtitle-classic</code><br><sub>Classic centred subtitles</sub></td>
   </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/assets/captions/comic.png" alt="Comic captions with a yellow active word and thick black outline" width="360"><br><code>comic</code><br><sub>Bangers lettering, a yellow highlight and a quick bounce</sub></td>
+  </tr>
 </table>
 
 Every preset is a plain JSON file you can tweak or copy. The [captions style guide](docs/captions.md) covers the
 settings that work well for each one.
+
+For Tamil use `--font noto-sans-tamil-bold`, for Hindi use `--font noto-sans-devanagari-bold`,
+and for Russian try `--font montserrat-black`. The caption editor can suggest a matching font
+when the selected preset lacks the letters you need.
 
 ---
 
@@ -304,6 +313,50 @@ narrareel styles                                        # also: fonts, formats
 Every command has `--help`, and most take `--json` for automation.
 
 </details>
+
+### Local speech with Ollama
+
+Start [Ollama](https://ollama.com/download) on an Apple silicon Mac with speech support.
+The [Phonon model page](https://ollama.com/library/phonon) lists supported platforms and checkpoints.
+NarraReel connects to your server without an API key. You manage the model separately.
+
+```sh
+ollama pull phonon
+narrareel doctor
+narrareel prepare ollama
+narrareel voices --engine ollama
+narrareel speak docs/assets/demo-script.txt --voice ollama:default --timing estimated
+narrareel make docs/assets/demo-script.txt --voice ollama:default --style comic -o demo.mp4
+```
+
+In **Voice**, choose a ready-made voice and filter by **Ollama**. Click a voice to select it.
+The list uses the server's speech capabilities and voice names. If it lists Zoey, for example,
+you can use `--voice ollama:Zoey`. If the server starts later, expand **Connect an Ollama speech server**
+and select **Check again**.
+
+Set these environment variables before starting NarraReel. On Python 3.11+ you can also put the
+matching keys in `~/.narrareel/config.toml`. Environment variables take precedence.
+
+| Environment variable | TOML key | Default |
+|---|---|---|
+| `NARRAREEL_OLLAMA_HOST` | `ollama_host` | `http://localhost:11434` |
+| `NARRAREEL_OLLAMA_MODEL` | `ollama_model` | `phonon` |
+| `NARRAREEL_OLLAMA_VOICE` | `ollama_voice` | `default` |
+
+For another local server that supports `/v1/audio/speech`, set the host to its base URL **including `/v1`**,
+for example `http://127.0.0.1:8880/v1`. Set the model and voice to names the server accepts.
+NarraReel checks `/v1/models` if offered and requests 16-bit PCM WAV from `/v1/audio/speech`.
+The voice setting controls `ollama:default`. A named voice overrides it. The server receives
+the text you narrate, so keep the host on loopback for private scripts.
+
+[Ollama speech](https://github.com/ollama/ollama/blob/main/docs/capabilities/speech.mdx) takes
+up to 4,096 characters per request. NarraReel sends each sentence separately and adjusts pauses,
+speed and energy after synthesis. Phonon provides no word timestamps. NarraReel estimates them
+or uses Whisper when installed. Use `narrareel speak --timing aligned` with the alignment extra
+to request alignment explicitly.
+
+The default English 31M checkpoint is Apache-2.0. All 40M checkpoints, including English, are
+noncommercial under CC BY-NC 4.0. See [model licences](THIRD_PARTY_LICENSES.md#external-programs).
 
 ---
 
@@ -388,9 +441,9 @@ Keep personal audio and transcripts private. Disclose synthetic narration. Qwen 
 ```mermaid
 flowchart LR
     A["Script"] --> B["Analyse<br/>words, length, language"]
-    B --> C["Speak sentence by sentence<br/>Edge · Kokoro · your voice"]
+    B --> C["Speak sentence by sentence<br/>Edge · Kokoro · Ollama · your voice"]
     C --> D["Fit to target length<br/>pauses first, then speed"]
-    D --> E["Word timings<br/>native or Whisper-aligned"]
+    D --> E["Word timings<br/>native, estimated or Whisper-aligned"]
     E --> F["Styled ASS captions"]
     F --> G["ffmpeg + libass"]
     G --> H["MP4 · WebM · ProRes<br/>+ MP3 · SRT · JSON"]
@@ -406,7 +459,7 @@ second without making the voice sound sped up.
 |---|---|
 | Core, CLI | Python 3.10+, [Typer](https://typer.tiangolo.com/), Pydantic, Pillow |
 | Web app | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn server, React 19 + TypeScript UI built with Vite |
-| Voices | [edge-tts](https://github.com/rany2/edge-tts) (online), [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (offline), [Chatterbox](https://github.com/resemble-ai/chatterbox) and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) (local cloning) |
+| Voices | [edge-tts](https://github.com/rany2/edge-tts) (online), [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (offline), [Ollama](#local-speech-with-ollama) (speech server), [Chatterbox](https://github.com/resemble-ai/chatterbox) and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) (local cloning) |
 | Word timing | Voice engine timings, or [faster-whisper](https://github.com/SYSTRAN/faster-whisper) alignment |
 | Captions and video | ASS subtitles rendered by [ffmpeg](https://ffmpeg.org/) with libass |
 | Quality | pytest, Vitest, ruff, GitHub Actions CI on Linux and Windows |
@@ -447,13 +500,13 @@ the current rules of the platform you post on.
 **Working today**
 
 - [x] Script analysis and exact-length narration
-- [x] Edge (online) and Kokoro (offline) voices
+- [x] Edge (online), Kokoro (offline) and Ollama speech voices
 - [x] Word timing: native, estimated, or aligned with Whisper
-- [x] 10 caption presets, 19 fonts, 4 video formats plus audio-only, transparent export
+- [x] 11 caption presets, 20 fonts, 4 video formats plus audio-only, transparent export
 - [x] Voice Studio with reference playback, two-take comparison and delivery settings
 - [x] Local web app and CLI with JSON output for automation
 - [x] Voice-cloning flow and engine (verified with a stand-in model in tests; [try it with your own recording](docs/voice-cloning.md) and tell us how it sounds)
-- [x] Hindi voices and fonts, Tamil detection
+- [x] Hindi and Tamil fonts, plus script-based language hints for English, Hindi, Tamil and Russian
 
 **Next**
 

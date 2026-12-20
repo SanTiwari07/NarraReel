@@ -1,0 +1,108 @@
+# Troubleshooting NarraReel
+
+Run these commands from the [NarraReel checkout](../README.md#quick-start) with your virtual environment
+active. If you used the Windows launcher, replace `python` with `.\venv\Scripts\python.exe`.
+
+```sh
+python -m narrareel doctor
+```
+
+Check the Python and ffmpeg paths first. A `[FAIL]` row needs attention. An `[info]` row for an optional
+voice engine only matters if you plan to use it.
+
+## Captions fail or ffmpeg is missing
+
+> `ffmpeg is not installed.`
+>
+> `[FAIL] libass (captions): missing - captions need an ffmpeg build with libass`
+
+NarraReel either cannot find ffmpeg or found a build without the subtitle filters. Install a
+[full build for your platform](../README.md#quick-start) or follow the [Linux instructions](install.md).
+If you already have one, point NarraReel at the executable in the terminal where you start it.
+Replace the example path with yours.
+
+**PowerShell**
+
+```powershell
+$env:NARRAREEL_FFMPEG = "C:\ffmpeg\bin\ffmpeg.exe"
+```
+
+**macOS or Linux**
+
+```sh
+export NARRAREEL_FFMPEG=/opt/ffmpeg/bin/ffmpeg
+```
+
+Check that `libass (captions)` says `available` and render a frame without using a voice.
+
+```sh
+python -m narrareel doctor
+python -m narrareel preview docs/assets/demo-script.txt -o check.png
+```
+
+Restart any running server from that same terminal to apply the change.
+
+## The server won't start
+
+> `The web server is not installed.`
+
+The active Python environment lacks the server packages. Install the server extra and start the app.
+
+```sh
+python -m pip install -e ".[server]"
+python -m narrareel serve
+```
+
+## The port is busy
+
+> `Port 8765 is already in use.`
+>
+> `error while attempting to bind on address` with `address already in use` or Windows error `10048`
+
+Another process is listening on the same port. Check whether [NarraReel is already running](http://127.0.0.1:8765/).
+If another app needs that port, choose a free one.
+
+```sh
+python -m narrareel serve --port 8766
+```
+
+With the Windows launcher, use `.\start.ps1 -Port 8766`. Open [the new address](http://127.0.0.1:8766/).
+
+## The browser shows a JSON message
+
+> `NarraReel API is running, but the web app is not built.`
+
+The server couldn't find `narrareel/server/static/index.html` at startup. Stop it with **Ctrl+C**.
+With Node.js 22 installed, run `.\start.ps1 -Rebuild` on Windows or use these commands on any platform.
+
+```sh
+cd frontend
+npm ci
+npm run build:wheel
+cd ..
+python -m narrareel serve
+```
+
+`npm run build` writes to `frontend/dist`. The `build:wheel` command also copies those files into the
+Python package. Reload [the app](http://127.0.0.1:8765/) after the server restarts.
+
+## Edge voices fail offline
+
+> `Couldn't get speech from Microsoft's voice service`
+
+Edge sends text to an online service. The `ready` line in `doctor` confirms the Python package is installed.
+It doesn't check the service connection. Reconnect and retry, or set up Kokoro **while online** for offline
+narration. The default model and voices need about 142 MB.
+
+```sh
+python -m pip install -e ".[offline]"
+python -m narrareel prepare kokoro --yes
+```
+
+After setup, try the bundled sample offline. Estimated timing avoids a separate alignment model download.
+
+```sh
+python -m narrareel speak docs/assets/demo-script.txt --voice kokoro:af_heart --timing estimated
+```
+
+The command prints the folder containing `voice.wav`, `voice.mp3`, `words.json` and `captions.srt`.

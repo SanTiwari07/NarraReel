@@ -106,4 +106,7 @@ If `ffprobe` is not on your `PATH`, NarraReel looks for it next to that file. Ad
 
 ## Still stuck?
 
+Check the [setup troubleshooting guide](troubleshooting.md) for missing libass, port conflicts, offline
+voices and web app startup errors.
+
 Open an issue and paste the output of `narrareel doctor` and `ffmpeg -hide_banner -filters | grep -wE 'ass|subtitles'`.
