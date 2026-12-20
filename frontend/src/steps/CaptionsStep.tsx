@@ -5,9 +5,9 @@ import { Banner, Button, ColorField, Field, Segmented, Slider, Switch } from '..
 import type { ReactNode } from 'react'
 import { usePreviewUrl } from '../hooks/useAsync'
 import { LOW_CONTRAST, contrastRatio } from '../lib/color'
+import { SCRIPT_GUIDES } from '../lib/scripts'
 import { useCatalog } from '../state/catalog'
 import { DEFAULT_DRAFT, effectiveStyle, toProject, useDraft } from '../state/project'
-import { useScriptInfo } from '../state/scriptInfo'
 import { useSession } from '../state/session'
 
 const FONT_TAGS = [
@@ -80,18 +80,17 @@ function FontGrid() {
   const fonts = useCatalog((s) => s.fonts)
   const refreshFonts = useCatalog((s) => s.refreshFonts)
   const styles = useCatalog((s) => s.styles)
-  const { captions, setCaptions } = useDraft()
-  const { analysis } = useScriptInfo()
+  const { captions, setCaptions, script } = useDraft()
   const toast = useSession((s) => s.toast)
   const [tag, setTag] = useState<(typeof FONT_TAGS)[number]['id']>('all')
   const fileRef = useRef<HTMLInputElement>(null)
   const preset = styles.find((s) => s.id === captions.preset)
   const current = captions.font ?? preset?.font.id
   const currentInfo = fonts.find((f) => f.id === current)
-  const needsDevanagari =
-    (analysis.data?.language_hint === 'hi' || analysis.data?.warnings.some((w) => w.code === 'mixed_scripts')) &&
-    currentInfo &&
-    !currentInfo.scripts.includes('devanagari')
+  const needed = SCRIPT_GUIDES.filter((g) => g.letters.test(script))
+  const missing = needed.filter((g) => currentInfo && !currentInfo.scripts.includes(g.script))
+  const matches = fonts.filter((font) => needed.every((g) => font.scripts.includes(g.script)))
+  const suggestion = matches.find((font) => font.family === missing[0]?.font) ?? matches[0]
 
   const shown = fonts.filter((f) => tag === 'all' || f.tags.includes(tag))
 
@@ -107,7 +106,7 @@ function FontGrid() {
   }
 
   return (
-    <Setting title="Font" value={currentInfo?.name} open={!!needsDevanagari}>
+    <Setting title="Font" value={currentInfo?.name} open={missing.length > 0}>
       <div className="card-head">
         <div className="chip-row" role="group" aria-label="Font style">
           {FONT_TAGS.map((t) => (
@@ -131,9 +130,17 @@ function FontGrid() {
           Add your own font
         </Button>
       </div>
-      {needsDevanagari && (
-        <Banner tone="warn" title="This font can't show Hindi">
-          Your script has Devanagari text. Choose Noto Sans Devanagari so every character shows.
+      {missing.length > 0 && (
+        <Banner
+          tone="warn"
+          title={`This font may miss ${missing.map((g) => g.language).join(' and ')} letters`}
+          action={suggestion && (
+            <Button variant="secondary" onClick={() => setCaptions({ font: suggestion.id })}>
+              Use {suggestion.family}
+            </Button>
+          )}
+        >
+          {suggestion ? 'Switch to a font that covers your script.' : 'Add a font that supports all the languages in your script.'}
         </Banner>
       )}
       {shown.length === 0 ? (

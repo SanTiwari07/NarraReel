@@ -27,17 +27,22 @@ const OTHER_FILES: { key: string; label: string; note: string }[] = [
   { key: 'words_json', label: 'Word timings (JSON)', note: 'When every word starts and ends' },
 ]
 
+// Voice names can contain spaces and punctuation supplied by the speech server.
+function shellArg(value: string): string {
+  return /^[\p{L}\p{M}\p{N}._:/-]+$/u.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'"
+}
+
 function cliCommand(d: Draft): string {
-  const parts = ['narrareel make script.txt', `--voice ${d.voice.engine}:${d.voice.voice_id}`]
+  const parts = ['narrareel make script.txt', `--voice ${shellArg(d.voice.engine + ':' + d.voice.voice_id)}`]
   if (d.targetSeconds) parts.push(`--target ${Math.round(d.targetSeconds)}s`)
   else if (d.speed !== 1) parts.push(`--speed ${d.speed}`)
   if (d.energy !== 0.5) parts.push(`--energy ${d.energy}`)
-  parts.push(`--format ${d.format}`, `--style ${d.captions.preset}`)
-  if (d.captions.font) parts.push(`--font ${d.captions.font}`)
+  parts.push(`--format ${shellArg(d.format)}`, `--style ${shellArg(d.captions.preset)}`)
+  if (d.captions.font) parts.push(`--font ${shellArg(d.captions.font)}`)
   if (d.background.type === 'transparent') parts.push('--background transparent')
-  else if (d.background.type === 'solid' && d.background.color.toLowerCase() !== '#101010') parts.push(`--background "${d.background.color}"`)
-  parts.push(`-o ${slugFirstWords(d.script)}.${d.export.video}`)
-  return parts.join(' \\\n  ')
+  else if (d.background.type === 'solid' && d.background.color.toLowerCase() !== '#101010') parts.push(`--background ${shellArg(d.background.color)}`)
+  parts.push(`-o ${shellArg(slugFirstWords(d.script) + '.' + d.export.video)}`)
+  return parts.join(' ')
 }
 
 export function ExportStep() {
@@ -48,7 +53,7 @@ export function ExportStep() {
   const styles = useCatalog((s) => s.styles)
   const fonts = useCatalog((s) => s.fonts)
   const health = useCatalog((s) => s.health)
-  const { job, jobVoiceKey, progress, setJob, setProgress, toast } = useSession()
+  const { job, jobVoiceKey, jobProjectKey, progress, setJob, setProgress, toast } = useSession()
   const navigate = useNavigate()
   const [running, setRunning] = useState<string | null>(null)
   const stop = useRef<(() => void) | null>(null)
@@ -56,11 +61,12 @@ export function ExportStep() {
   const isAudio = fmt ? !fmt.width : false
   const transparent = draft.background.type === 'transparent'
   const key = voiceKey(draft)
+  const project = toProject(draft)
+  const projectKey = JSON.stringify(project)
   const canReuse = !!job && job.status === 'done' && jobVoiceKey === key && !!job.result?.files.words_json
   useEffect(() => () => stop.current?.(), [])
 
   const run = async () => {
-    const project = toProject(draft)
     setProgress({ stage: 'prepare', fraction: 0, message: 'Starting' })
     try {
       const created = canReuse && job ? await api.rerender(job.id, project) : await api.createJob(project)
@@ -74,7 +80,7 @@ export function ExportStep() {
           setRunning(null)
           setProgress(null)
           if (status.status === 'done') {
-            setJob(status, key)
+            setJob(status, key, projectKey)
             toast('success', 'Your video is ready.')
           } else if (status.status === 'cancelled') {
             toast('info', 'Stopped. Nothing was saved.')
@@ -103,14 +109,15 @@ export function ExportStep() {
   const missingScript = !draft.script.trim()
   const busy = running !== null
   const stageIndex = progress ? Math.max(0, STAGES.findIndex((s) => s.id === progress.stage)) : 0
-  const result = job?.status === 'done' ? job.result : null
+  // A restyle can keep the old narration, but its old video no longer matches the draft.
+  const result = job?.status === 'done' && jobProjectKey === projectKey ? job.result : null
   const files = result?.files ?? {}
   const others = OTHER_FILES.filter((d) => files[d.key])
 
   const hint = missingScript
     ? 'Add a script first.'
     : canReuse
-      ? 'Only the captions changed, so the voice is reused and this is quick.'
+      ? 'NarraReel can reuse this narration if the voice and model are unchanged.'
       : isAudio
         ? 'You get the voiceover and subtitle files.'
         : 'Making a short video usually takes under a minute.'
@@ -133,7 +140,7 @@ export function ExportStep() {
   const checklist = [
     { label: 'Script', value: words ? `${words} words` : 'Not written yet', to: '/script', missing: !words },
     { label: 'Length', value: draft.targetSeconds ? `Exactly ${formatDuration(draft.targetSeconds)}` : 'Natural length', to: '/length' },
-    { label: 'Voice', value: personalEngine(draft.voice.engine) ? voiceName + ' · ' + modelName(draft.voice.engine) : voiceName, to: '/voice' },
+    { label: 'Voice', value: draft.voice.engine === 'ollama' ? voiceName + ' · Ollama' : personalEngine(draft.voice.engine) ? voiceName + ' · ' + modelName(draft.voice.engine) : voiceName, to: '/voice' },
     { label: 'Delivery', value: deliveryName(draft.energy) + (draft.targetSeconds ? ' · Auto timing' : ' · ' + draft.speed.toFixed(2) + '×'), to: '/voice/sound' },
     { label: 'Captions', value: fontName ? `${styleName}, in ${fontName}` : styleName, to: '/captions' },
     { label: 'Shape', value: fmt?.name ?? draft.format, to: '/captions' },
@@ -156,7 +163,7 @@ export function ExportStep() {
             <Button
               variant={downloadUrl ? 'secondary' : 'primary'}
               className="btn--lg"
-              disabled={missingScript || (health ? !health.ffmpeg : false)}
+              disabled={missingScript || (health ? !health.ffmpeg || (!isAudio && !health.libass) : false)}
               onClick={() => {
                 window.scrollTo({ top: 0 })
                 void run()

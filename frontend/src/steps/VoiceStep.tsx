@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, voiceSampleUrl, watchJob } from '../api/client'
 import type { Voice } from '../api/types'
-import { Button, CodeWindow, ProgressBar, Segmented } from '../components/ui'
+import { Banner, Button, CodeWindow, ProgressBar, Segmented } from '../components/ui'
 import { useCatalog } from '../state/catalog'
 import { useDraft } from '../state/project'
 import { useScriptInfo } from '../state/scriptInfo'
@@ -30,8 +30,10 @@ const LANGUAGE_NAMES: Record<string, string> = {
   mr: 'Marathi',
   ur: 'Urdu',
   gu: 'Gujarati',
+  multi: 'Multilingual',
 }
 
+const ENGINE_NAMES: Record<string, string> = { edge: 'Microsoft Edge', kokoro: 'Kokoro', ollama: 'Ollama' }
 const PAGE = 24
 
 const shortName = (name: string) => name.replace(/Multilingual$/, '')
@@ -103,6 +105,7 @@ function VoiceTile({
         <span className="vtile__name">{shortName(voice.name)}</span>
         <span className="vtile__meta">
           {voiceMeta(voice, showLanguage)}
+          {voice.engine === 'ollama' && <span className="vtile__tag">Ollama</span>}
           {voice.offline && <span className="vtile__tag">Works offline</span>}
           {/Multilingual$/.test(voice.name) && <span className="vtile__tag">Speaks many languages</span>}
         </span>
@@ -159,7 +162,7 @@ function OfflineVoices() {
   return (
     <details className="disclosure" open={!!progress}>
       <summary className="disclosure__summary">
-        <span>Want voices that work without internet?</span>
+        <span>Set up offline voices with Kokoro</span>
       </summary>
       <div className="disclosure__body stack">
         {kokoro.status.available ? (
@@ -187,6 +190,35 @@ function OfflineVoices() {
             <CodeWindow title="Terminal">{'pip install "narrareel[offline]"'}</CodeWindow>
           </>
         )}
+      </div>
+    </details>
+  )
+}
+
+function OllamaSetup() {
+  const { engines, refreshEngines, refreshVoices } = useCatalog()
+  const toast = useSession((s) => s.toast)
+  const [checking, setChecking] = useState(false)
+  const ollama = engines.find((e) => e.id === 'ollama')
+  if (!ollama || ollama.status.available) return null
+
+  const check = async () => {
+    setChecking(true)
+    try {
+      await refreshEngines()
+      await refreshVoices()
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : 'Could not check the speech server.')
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <details className="disclosure">
+      <summary className="disclosure__summary">Connect an Ollama speech server</summary>
+      <div className="disclosure__body stack">
+        <p>{ollama.status.reason}</p>
+        <div><Button variant="secondary" onClick={check} disabled={checking}>{checking ? 'Checking…' : 'Check again'}</Button></div>
       </div>
     </details>
   )
@@ -242,34 +274,47 @@ export function VoiceSourceStep() {
 /** The ready-made voices: press play to hear one, click it to use it. */
 export function AiVoiceStep() {
   const { voice, patch } = useDraft()
-  const voices = useCatalog((s) => s.voices)
+  const { voices, voicesLoading, voicesError, refreshVoices } = useCatalog()
   const { analysis } = useScriptInfo()
   const toast = useSession((s) => s.toast)
-  const [lang, setLang] = useState(analysis.data?.language_hint ?? 'en')
+  const [chosenEngine, setEngine] = useState(voice.engine === 'ollama' ? 'ollama' : 'all')
+  const [chosenLanguage, setLanguage] = useState<string | null>(null)
   const [gender, setGender] = useState<Gender>('all')
   const [limit, setLimit] = useState(PAGE)
   const [playing, setPlaying] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
 
-  useEffect(() => () => audio.current?.pause(), [])
+  const engines = useMemo(() => [...new Set(voices.filter((v) => !v.custom).map((v) => v.engine))], [voices])
+  const engine = engines.includes(chosenEngine) ? chosenEngine : 'all'
+  const available = useMemo(
+    () => voices.filter((v) => !v.custom && (engine === 'all' || v.engine === engine)),
+    [voices, engine],
+  )
+  const languages = useMemo(() => {
+    const seen = new Set(available.map((v) => v.language.split('-')[0]))
+    return [...seen].sort((a, b) => (a === 'en' ? -1 : b === 'en' ? 1 : (LANGUAGE_NAMES[a] ?? a).localeCompare(LANGUAGE_NAMES[b] ?? b)))
+  }, [available])
+  const preferred = chosenLanguage ?? analysis.data?.language_hint ?? 'en'
+  const lang = languages.includes(preferred) ? preferred : 'all'
+
+  useEffect(() => () => {
+    // Navigating away can reject a pending play() request even after a successful download.
+    const sample = audio.current
+    audio.current = null
+    sample?.pause()
+  }, [])
   useEffect(() => {
     setLimit(PAGE)
-  }, [lang, gender])
-
-  const languages = useMemo(() => {
-    const seen = new Set(voices.map((v) => v.language.split('-')[0]))
-    return [...seen].sort((a, b) => (a === 'en' ? -1 : b === 'en' ? 1 : (LANGUAGE_NAMES[a] ?? a).localeCompare(LANGUAGE_NAMES[b] ?? b)))
-  }, [voices])
+  }, [lang, gender, engine])
 
   const filtered = useMemo(
     () =>
-      voices.filter(
+      available.filter(
         (v) =>
-          !v.custom &&
-          (lang === 'all' || v.language.startsWith(lang)) &&
+          (lang === 'all' || v.language.split('-')[0] === lang) &&
           (gender === 'all' || v.gender === gender),
       ),
-    [voices, lang, gender],
+    [available, lang, gender],
   )
 
   const stopAudio = () => {
@@ -284,12 +329,16 @@ export function AiVoiceStep() {
     const el = new Audio(voiceSampleUrl(v.engine, v.id))
     audio.current = el
     setPlaying(v.ref)
-    el.onended = () => setPlaying(null)
-    el.onerror = () => {
-      setPlaying(null)
-      toast('error', `Could not play ${v.name}. Check your internet connection or pick another voice.`)
+    el.onended = () => { if (audio.current === el) stopAudio() }
+    const failed = () => {
+      if (audio.current !== el) return
+      stopAudio()
+      const hint = v.engine === 'ollama' ? 'Check the Ollama server and speech model.'
+        : v.offline ? 'Check that the offline model is installed.' : 'Check your internet connection.'
+      toast('error', `Could not play ${v.name}. ${hint}`)
     }
-    void el.play().catch(() => setPlaying(null))
+    el.onerror = failed
+    void el.play().catch(failed)
   }
 
   const shown = filtered.slice(0, limit)
@@ -302,11 +351,24 @@ export function AiVoiceStep() {
       </header>
 
       <div className="filter-bar">
+        {engines.length > 1 && (
+          <div className="field filter-bar__lang">
+            <label className="field__label" htmlFor="engine-filter">Voice engine</label>
+            <select id="engine-filter" className="select" value={engine} onChange={(e) => {
+              setEngine(e.target.value)
+              setGender('all')
+              stopAudio()
+            }}>
+              <option value="all">All engines</option>
+              {engines.map((id) => <option key={id} value={id}>{ENGINE_NAMES[id] ?? id}</option>)}
+            </select>
+          </div>
+        )}
         <div className="field filter-bar__lang">
           <label className="field__label" htmlFor="lang-filter">
             Language
           </label>
-          <select id="lang-filter" className="select" value={lang} onChange={(e) => setLang(e.target.value)}>
+          <select id="lang-filter" className="select" value={lang} onChange={(e) => setLanguage(e.target.value)}>
             <option value="all">All languages</option>
             {languages.map((l) => (
               <option key={l} value={l}>
@@ -330,8 +392,20 @@ export function AiVoiceStep() {
         </div>
       </div>
 
-      {voices.length === 0 ? (
+      {voicesError && (
+        <Banner tone="error" title="Could not load voices" action={<Button variant="secondary" onClick={() => void refreshVoices()}>Retry</Button>}>
+          {voicesError}
+        </Banner>
+      )}
+      {engine !== 'all' && engine !== voice.engine && (
+        <p className="field__hint" role="status">
+          Pick a voice below to switch engines. Your current voice still uses {ENGINE_NAMES[voice.engine] ?? voice.engine}.
+        </p>
+      )}
+      {voices.length === 0 && voicesLoading ? (
         <p className="empty">Loading voices…</p>
+      ) : engines.length === 0 ? (
+        <p className="empty">No ready-made voices are available. Check your voice setup below.</p>
       ) : filtered.length === 0 ? (
         <p className="empty">No voices match. Try another language, or choose Any.</p>
       ) : (
@@ -356,6 +430,7 @@ export function AiVoiceStep() {
           </Button>
         </div>
       )}
+      <OllamaSetup />
       <OfflineVoices />
     </div>
   )

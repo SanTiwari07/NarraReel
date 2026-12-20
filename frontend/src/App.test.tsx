@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { screenFor } from './flow'
-import { DEFAULT_DRAFT, useDraft } from './state/project'
+import { DEFAULT_DRAFT, toProject, useDraft, voiceKey } from './state/project'
 import { useCatalog } from './state/catalog'
 import { useSession } from './state/session'
 
@@ -18,7 +18,7 @@ const analysis = {
   cps: 14,
 }
 
-function mockApi() {
+function mockApi(overrides: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
     '/api/health': { version: '0', ffmpeg: true, libass: true, align_available: false, auth_required: false },
     '/api/presets/formats': [
@@ -30,19 +30,21 @@ function mockApi() {
     '/api/voices': [],
     '/api/analyze': analysis,
     '/api/plan': { cps: 14, plan: { estimate_1x: analysis.estimate, target_seconds: null, options: [], recommended: 0 } },
+    ...overrides,
   }
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input).split('?')[0]
     if (!(path in routes)) return new Response(JSON.stringify({ error: 'nope' }), { status: 404 })
     return new Response(JSON.stringify(routes[path]), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }) as typeof fetch
+  return routes
 }
 
 beforeEach(() => {
   mockApi()
   useDraft.setState({ ...DEFAULT_DRAFT })
-  useCatalog.setState({ loaded: false, error: null })
-  useSession.setState({ started: true })
+  useCatalog.setState({ loaded: false, error: null, voices: [], voicesError: null, voicesLoading: false })
+  useSession.setState({ started: true, toasts: [], job: null, jobProjectKey: null, jobVoiceKey: null })
 })
 
 describe('App', () => {
@@ -108,6 +110,120 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: /an ai voice/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /my own voice/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Voice' })).toHaveAttribute('aria-current', 'page')
+  })
+})
+
+describe('voice and caption choices', () => {
+  const ava = { engine: 'edge', id: 'en-US-AvaNeural', name: 'Ava', ref: 'edge:en-US-AvaNeural', language: 'en-US', gender: 'female' }
+  const zoey = { engine: 'ollama', id: 'Zoey', name: 'Zoey', ref: 'ollama:Zoey', language: 'en', gender: 'unknown', offline: true }
+
+  it('finds voices beyond the first page by engine and keeps the selected voice in the studio', async () => {
+    const voices = Array.from({ length: 30 }, (_, i) => ({ ...ava, id: `a${i}`, ref: `edge:a${i}` }))
+    mockApi({ '/api/voices': [...voices, zoey] })
+    useDraft.setState({ script: 'Hello.' })
+    render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+    const filter = await screen.findByLabelText('Voice engine')
+    expect(screen.queryByRole('radio', { name: /Zoey/ })).not.toBeInTheDocument()
+    fireEvent.change(filter, { target: { value: 'ollama' } })
+    expect(screen.getByText(/still uses Microsoft Edge/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /Zoey.*Ollama/ }))
+    expect(useDraft.getState().voice).toEqual({ engine: 'ollama', voice_id: 'Zoey' })
+    expect(screen.queryByText(/still uses/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open voice studio' }))
+    expect(await screen.findByText('Ollama speech')).toBeInTheDocument()
+    expect(screen.getByText(/configured speech server/)).toBeInTheDocument()
+  })
+
+  it('does not report a failed voice when navigation interrupts a pending sample', async () => {
+    mockApi({ '/api/voices': [zoey] })
+    useDraft.setState({ script: 'Hello.', voice: { engine: 'ollama', voice_id: 'Zoey' } })
+    let interrupt: () => void = () => {}
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() =>
+      new Promise<void>((_, reject) => { interrupt = () => reject(new DOMException('Paused', 'AbortError')) }),
+    )
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => interrupt())
+    try {
+      render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+      fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Zoey' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Open voice studio' }))
+      expect(await screen.findByText('Ollama speech')).toBeInTheDocument()
+      expect(pause).toHaveBeenCalled()
+      expect(useSession.getState().toasts).toEqual([])
+    } finally {
+      play.mockRestore()
+      pause.mockRestore()
+    }
+  })
+
+  it('can retry the voice catalog when it fails to load', async () => {
+    const routes = mockApi()
+    delete routes['/api/voices']
+    render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    routes['/api/voices'] = [zoey]
+    fireEvent.click(retry)
+    expect(await screen.findByRole('radio', { name: /Zoey/ })).toBeInTheDocument()
+    expect(screen.queryByText('Could not load voices')).not.toBeInTheDocument()
+  })
+
+  it('keeps configured voice names with spaces together in the export command', async () => {
+    useDraft.setState({ script: 'Hello.', voice: { engine: 'ollama', voice_id: 'Quiet Voice' } })
+    render(<MemoryRouter initialEntries={['/export']}><App /></MemoryRouter>)
+    expect(await screen.findByText(/narrareel make script.txt/)).toHaveTextContent("--voice 'ollama:Quiet Voice'")
+  })
+
+  it('allows narration reuse without offering an old download for a new caption style', async () => {
+    const previous = { ...DEFAULT_DRAFT, script: 'Hello.' }
+    useSession.getState().setJob({
+      id: 'old-video', kind: 'video', status: 'done', error: null, fraction: 1, message: 'Done', stage: 'done',
+      result: { files: { video: 'output.mp4', words_json: 'words.json' }, duration: 3, target_seconds: null, target_met: null, note: null, warnings: [] },
+    }, voiceKey(previous), JSON.stringify(toProject(previous)))
+    useDraft.setState({ ...previous, captions: { ...previous.captions, preset: 'comic' } })
+    render(<MemoryRouter initialEntries={['/export']}><App /></MemoryRouter>)
+    expect(await screen.findByText(/can reuse this narration/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Make my video' })).toBeEnabled()
+    expect(screen.queryByRole('link', { name: /Download/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Your video is ready' })).not.toBeInTheDocument()
+  })
+
+  it('can discover a newly started server without restarting the app', async () => {
+    const routes = mockApi({
+      '/api/voices': [ava],
+      '/api/engines': [{ id: 'ollama', status: { available: false, reason: 'Run ollama pull phonon.' } }],
+    })
+    render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+    fireEvent.click(await screen.findByText('Connect an Ollama speech server'))
+    expect(screen.getByText('Run ollama pull phonon.')).toBeVisible()
+    routes['/api/voices'] = [ava, zoey]
+    routes['/api/engines'] = [{ id: 'ollama', status: { available: true } }]
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await screen.findByRole('radio', { name: /Zoey/ })).toBeInTheDocument()
+  })
+
+  it('uses detected Russian for the initial voice filter', async () => {
+    useDraft.setState({ script: 'Доброе утро!' })
+    mockApi({
+      '/api/analyze': { ...analysis, language_hint: 'ru' },
+      '/api/voices': [ava, { ...ava, name: 'Svetlana', id: 'ru-RU-SvetlanaNeural', ref: 'edge:ru-RU-SvetlanaNeural', language: 'ru-RU' }],
+    })
+    render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+    expect(await screen.findByRole('radio', { name: /Svetlana/ })).toBeInTheDocument()
+    expect(screen.getByLabelText('Language')).toHaveValue('ru')
+    expect(screen.queryByRole('radio', { name: /Ava/ })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['Hello வணக்கம்', 'Noto Sans Tamil', 'tamil'],
+    ['Hello Привет', 'Montserrat', 'cyrillic'],
+    ['Hello नमस्ते', 'Noto Sans Devanagari', 'devanagari'],
+  ])('offers a compatible font for %s', async (script, family, writingSystem) => {
+    const original = { id: 'bangers-regular', family: 'Bangers', name: 'Bangers', tags: [], scripts: ['latin'] }
+    useDraft.setState({ script, captions: { preset: 'comic', overrides: {}, font: original.id } })
+    mockApi({ '/api/fonts': [original, { ...original, family, name: family, id: 'suggestion', scripts: ['latin', writingSystem] }] })
+    render(<MemoryRouter initialEntries={['/captions']}><App /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: `Use ${family}` }))
+    expect(useDraft.getState().captions).toMatchObject({ font: 'suggestion', preset: 'comic' })
+    expect(screen.queryByText(/This font may miss/)).not.toBeInTheDocument()
   })
 })
 

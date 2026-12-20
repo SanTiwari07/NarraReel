@@ -10,6 +10,8 @@ interface Catalog {
   styles: StylePreset[]
   fonts: FontInfo[]
   voices: Voice[]
+  voicesError: string | null
+  voicesLoading: boolean
   engines: EngineInfo[]
   load: () => Promise<void>
   refreshFonts: () => Promise<void>
@@ -32,6 +34,8 @@ export const useCatalog = create<Catalog>((set, get) => ({
   styles: [],
   fonts: [],
   voices: [],
+  voicesError: null,
+  voicesLoading: false,
   engines: [],
   load: () => {
     if (get().loaded) return Promise.resolve()
@@ -46,10 +50,7 @@ export const useCatalog = create<Catalog>((set, get) => ({
         ])
         set({ health, formats: formats.sort(byFormatOrder), styles, fonts, engines, loaded: true, error: null })
         // voices come from the network for Edge; do not block the first paint on them
-        api
-          .voices()
-          .then((voices) => set({ voices }))
-          .catch(() => {})
+        void get().refreshVoices()
       } catch (e) {
         set({ error: e instanceof Error ? e.message : String(e) })
       } finally {
@@ -60,6 +61,15 @@ export const useCatalog = create<Catalog>((set, get) => ({
   },
   refreshFonts: async () => set({ fonts: await api.fonts() }),
   refreshStyles: async () => set({ styles: await api.styles() }),
-  refreshVoices: async () => set({ voices: await api.voices() }),
+  refreshVoices: async () => {
+    set({ voicesLoading: true, voicesError: null })
+    try {
+      set({ voices: await api.voices() })
+    } catch (e) {
+      set({ voicesError: e instanceof Error ? e.message : 'Could not load the voice list.' })
+    } finally {
+      set({ voicesLoading: false })
+    }
+  },
   refreshEngines: async () => set({ engines: await api.engines() }),
 }))
