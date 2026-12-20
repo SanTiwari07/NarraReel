@@ -45,6 +45,10 @@ CURATED: list[tuple[str, str, str, str]] = [
     ("en-IN-NeerjaNeural", "Neerja", "IN", "female"),
     ("hi-IN-MadhurNeural", "Madhur", "IN", "male"),
     ("hi-IN-SwaraNeural", "Swara", "IN", "female"),
+    ("ta-IN-PallaviNeural", "Pallavi", "IN", "female"),
+    ("ta-IN-ValluvarNeural", "Valluvar", "IN", "male"),
+    ("ru-RU-SvetlanaNeural", "Svetlana", "RU", "female"),
+    ("ru-RU-DmitryNeural", "Dmitry", "RU", "male"),
 ]
 
 _ACCENT_NAMES = {"GB": "UK"}
@@ -104,7 +108,7 @@ class EdgeEngine(TTSEngine):
         native_speed=True,
         energy_control="basic",
         cloning=False,
-        languages=["en", "hi", "multi"],
+        languages=["en", "hi", "ta", "ru", "multi"],
         needs_gpu="no",
     )
 
@@ -158,7 +162,8 @@ class EdgeEngine(TTSEngine):
         if cached is not None:
             return cached
         try:
-            raw = self._get_runner().run(edge_tts.list_voices())
+            # Keep local engines usable when the optional online catalog is slow or offline.
+            raw = self._get_runner().run(asyncio.wait_for(edge_tts.list_voices(), timeout=4))
         except Exception as exc:
             log.warning("Could not fetch the Edge voice list: %s", exc)
             return []

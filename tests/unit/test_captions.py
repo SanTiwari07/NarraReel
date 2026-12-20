@@ -73,7 +73,7 @@ def test_all_presets_validate_against_schema():
         ids.append(data["id"])
     assert sorted(ids) == sorted(
         ["bold-pop", "karaoke", "boxed", "one-word", "minimal", "neon", "keyword-emphasis",
-         "subtitle-classic", "typewriter", "highlighter"]
+         "subtitle-classic", "typewriter", "highlighter", "comic"]
     )
 
 
@@ -139,6 +139,7 @@ def test_bundled_fonts_manifest_is_complete_and_licensed():
         assert f.license_file and f.license_file.is_file(), f.id
         family, _, weight = fonts_mod.read_font_names(f.path)
         assert family == f.ass_family
+        assert set(f.scripts) == set(fonts_mod.supported_scripts(f.path)), f.id
     total = sum(f.path.stat().st_size for f in fonts)
     assert total < 15 * 1024 * 1024
     assert {"bold", "clean", "fun", "handwritten", "multilingual"} <= {t for f in fonts for t in f.tags}
@@ -176,6 +177,13 @@ def test_user_font_upload_validates_by_decoding():
         fonts_mod.add_user_font(b"not a font at all", "fake.ttf")
     with pytest.raises(fonts_mod.FontError, match="Only .ttf and .otf"):
         fonts_mod.add_user_font(b"x", "evil.exe")
+
+
+@pytest.mark.parametrize("font_id", ["montserrat-black", "noto-sans-tamil-bold", "poppins-bold"])
+def test_upload_preserves_script_coverage(font_id):
+    bundled = fonts_mod.get_font(font_id)
+    uploaded = fonts_mod.add_user_font(bundled.path.read_bytes(), "Custom.ttf")
+    assert set(uploaded.scripts) == set(bundled.scripts)
 
 
 def test_measure_font_matches_ass_size_convention():
@@ -412,7 +420,52 @@ def test_hindi_with_devanagari_font_has_no_warning():
     assert res.warnings == []
 
 
-@pytest.mark.parametrize("preset", [s.id for s in list_styles()])
+def test_tamil_font_covers_tamil_and_latin_captions():
+    script = "வணக்கம் உலகம்! Hello NarraReel."
+    res = _build("bold-pop", script=script, font={"id": "noto-sans-tamil-bold"})
+    assert res.warnings == []
+    assert "Noto Sans Tamil" in res.ass and "வணக்கம்" in res.ass
+    assert "tamil" in res.font.scripts
+
+
+@pytest.mark.parametrize(
+    "script, font",
+    [
+        ("Hello வணக்கம் உலகம்!", "noto-sans-tamil-bold"),
+        ("नमस्ते दुनिया।", "noto-sans-devanagari-bold"),
+    ],
+)
+def test_comic_keeps_combining_marks_attached_without_changing_the_preset(script, font):
+    analysis = analyze_script(script)
+    words, _ = estimate_script_timings(analysis)
+    style = resolve_style("comic", font=font)
+    unspaced = resolve_style("comic", {"font": {"letter_spacing": 0}}, font=font)
+    fmt = get_format("reels")
+    result = build_captions(words, analysis, style, fmt)
+    assert not result.warnings
+    assert result.ass == build_captions(words, analysis, unspaced, fmt).ass
+    assert style.font.letter_spacing == 2
+
+
+def test_missing_glyph_warning_suggests_fonts_for_each_missing_script():
+    tamil = _build("bold-pop", script="வணக்கம் உலகம்!")
+    assert "Noto Sans Tamil" in tamil.warnings[0]
+    assert "Noto Sans Devanagari" not in tamil.warnings[0]
+    mixed = _build("bold-pop", script="नमस्ते வணக்கம்")
+    assert "Noto Sans Devanagari" in mixed.warnings[0] and "Noto Sans Tamil" in mixed.warnings[0]
+
+
+def test_russian_font_hint_and_coverage():
+    script = "Ёлка и ёжик."
+    assert "Montserrat" in _build("comic", script=script).warnings[0]
+    res = _build("bold-pop", script=script)
+    assert "cyrillic" in res.font.scripts
+    assert res.warnings == []
+
+
+@pytest.mark.parametrize("preset", [
+    p.stem for p in sorted((config.presets_dir() / "styles").glob("*.json")) if p.name != "schema.json"
+])
 def test_golden_ass_per_preset(preset):
     script = "Wake up early. Grind hard every day, because 2026 is yours!"
     res = _build(preset, script=script, fmt="youtube" if preset == "subtitle-classic" else "reels")

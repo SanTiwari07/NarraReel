@@ -1,0 +1,40 @@
+{
+  "id": "comic",
+  "name": "Comic",
+  "version": 1,
+  "font": {
+    "id": "bangers-regular",
+    "size": 120,
+    "uppercase": true,
+    "letter_spacing": 2
+  },
+  "colors": {
+    "text": "#FFFFFF",
+    "highlight": "#FFDF00",
+    "outline": "#000000",
+    "shadow": "#E52B50",
+    "box": null
+  },
+  "outline_width": 9,
+  "shadow_offset": 6,
+  "layout": {
+    "words_per_chunk": 3,
+    "max_lines": 2,
+    "position": "lower_middle",
+    "offset_y": 0
+  },
+  "highlight": {
+    "mode": "word",
+    "scale": 1.15,
+    "box": false,
+    "box_color": "#FF3B6B",
+    "box_padding": 14
+  },
+  "animation": {
+    "in": "bounce",
+    "duration_ms": 150
+  },
+  "emphasis": {
+    "enabled": false
+  }
+}

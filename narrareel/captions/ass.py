@@ -7,13 +7,14 @@ complete state (no reverts), which keeps entry animations correct.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..models import ScriptAnalysis, WordTiming
 from .chunk import CaptionChunk, CapWord, build_cap_words, chunk_words
 from .colors import ass_style_color, ass_tag_alpha, ass_tag_color
-from .fonts import FontInfo, get_font, measure_font, missing_glyphs, text_width
+from .fonts import RUSSIAN_LETTERS, FontInfo, get_font, measure_font, missing_glyphs, text_width
 from .formats import VideoFormat
 from .styles import CaptionStyle
 
@@ -195,10 +196,22 @@ def build_captions(
     font = get_font(style.font.id)
     cap_words = build_cap_words(words, analysis, style, keep_emoji)
     warnings: list[str] = []
-    lacking = missing_glyphs(font, "".join(w.text for w in cap_words))
+    text = "".join(w.text for w in cap_words)
+    # Nonzero ASS spacing can make libass shape each code point separately, leaving
+    # Tamil and Devanagari marks on dotted circles. Measure and render the same way.
+    if style.font.letter_spacing and any(unicodedata.category(ch) in ("Mn", "Mc") for ch in text):
+        style = style.model_copy(deep=True)
+        style.font.letter_spacing = 0
+    lacking = missing_glyphs(font, text)
     if lacking:
         sample = " ".join(sorted(lacking)[:8])
-        hint = " Try Noto Sans Devanagari." if any("ऀ" <= c <= "ॿ" for c in lacking) else ""
+        hint = ""
+        if any("\u0900" <= c <= "\u097f" for c in lacking):
+            hint += " Try Noto Sans Devanagari."
+        if any("\u0b80" <= c <= "\u0bff" for c in lacking):
+            hint += " Try Noto Sans Tamil."
+        if any(c.upper() in RUSSIAN_LETTERS for c in lacking):
+            hint += " Try Montserrat for Russian text."
         warnings.append(f"{font.display_name} can't show these characters: {sample}.{hint}")
 
     pil = measure_font(font, style.font.size)

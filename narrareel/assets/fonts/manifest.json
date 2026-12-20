@@ -15,7 +15,8 @@
       "popular"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -33,7 +34,8 @@
       "bold"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -52,7 +54,8 @@
       "clean"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -107,7 +110,8 @@
       "bold"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "devanagari"
     ]
   },
   {
@@ -125,7 +129,8 @@
       "clean"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "devanagari"
     ]
   },
   {
@@ -143,7 +148,8 @@
       "bold"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -270,7 +276,8 @@
       "clean"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -289,7 +296,8 @@
       "fun"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -326,7 +334,8 @@
       "bold"
     ],
     "scripts": [
-      "latin"
+      "latin",
+      "cyrillic"
     ]
   },
   {
@@ -346,6 +355,26 @@
     ],
     "scripts": [
       "devanagari",
+      "latin"
+    ]
+  },
+  {
+    "id": "noto-sans-tamil-bold",
+    "family": "Noto Sans Tamil",
+    "style": "Bold",
+    "weight": 700,
+    "file": "NotoSansTamil/NotoSansTamil-Bold.ttf",
+    "ass_family": "Noto Sans Tamil",
+    "ass_bold": true,
+    "license": "OFL-1.1",
+    "license_file": "NotoSansTamil/OFL.txt",
+    "source": "https://fonts.google.com/specimen/Noto+Sans+Tamil",
+    "tags": [
+      "multilingual",
+      "bold"
+    ],
+    "scripts": [
+      "tamil",
       "latin"
     ]
   }

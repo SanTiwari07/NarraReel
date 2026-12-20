@@ -71,29 +71,29 @@ def _is_emoji(ch: str) -> bool:
     )
 
 
-def _script_counts(text: str) -> tuple[int, int, int]:
-    """Count letters per script: (Devanagari, Latin, Tamil)."""
-    devanagari = latin = tamil = 0
+def _script_counts(text: str) -> dict[str, int]:
+    """Count letters by script, keyed by the corresponding language hint."""
+    # Insertion order preserves the existing preference for Latin, then Devanagari, on ties.
+    counts = {"en": 0, "hi": 0, "ta": 0, "ru": 0}
     for ch in text:
-        if "ऀ" <= ch <= "ॿ":
-            if ch.isalpha():
-                devanagari += 1
+        if not ch.isalpha():
+            continue
+        if ch.isascii() or "À" <= ch <= "ɏ":
+            counts["en"] += 1
+        elif "ऀ" <= ch <= "ॿ":
+            counts["hi"] += 1
         elif "஀" <= ch <= "௿":
-            if ch.isalpha():
-                tamil += 1
-        elif ch.isalpha() and (ch.isascii() or "À" <= ch <= "ɏ"):
-            latin += 1
-    return devanagari, latin, tamil
+            counts["ta"] += 1
+        elif "\u0400" <= ch <= "\u04ff":  # Cyrillic
+            counts["ru"] += 1
+    return counts
 
 
 def detect_language(text: str) -> str:
-    """Return ``hi``, ``ta``, ``en`` (whichever script dominates) or ``unknown``."""
-    devanagari, latin, tamil = _script_counts(text)
-    if devanagari + latin + tamil == 0:
-        return "unknown"
-    if tamil > devanagari and tamil > latin:
-        return "ta"
-    return "hi" if devanagari > latin else "en"
+    """Return the dominant script's hint (``en``, ``hi``, ``ta``, ``ru``) or ``unknown``."""
+    counts = _script_counts(text)
+    language = max(counts, key=counts.__getitem__)
+    return language if counts[language] else "unknown"
 
 
 def _strip_emphasis(text: str) -> tuple[str, list[tuple[int, int]]]:
@@ -204,6 +204,16 @@ def _merge_fragments(text: str, segs: list[_Seg]) -> list[_Seg]:
 # ------------------------------------------------------------------- main API
 
 
+def spoken_char_count(tokens: list[Token]) -> int:
+    """Count letters, digits and combining marks consistently for duration estimates."""
+    return sum(
+        1
+        for t in tokens
+        for ch in t.text
+        if ch.isalnum() or unicodedata.category(ch) in ("Mn", "Mc")
+    )
+
+
 def analyze_script(raw: str) -> ScriptAnalysis:
     """Analyse a script. An empty script yields an empty analysis (callers decide how to react)."""
     text = normalize_text(raw)
@@ -264,12 +274,7 @@ def analyze_script(raw: str) -> ScriptAnalysis:
         s.ends_paragraph = nxt is None or remap[nxt.paragraph_idx] != s.paragraph_idx
 
     word_count = len(tokens)
-    char_count = sum(
-        1
-        for t in tokens
-        for ch in t.text
-        if ch.isalnum() or unicodedata.category(ch) in ("Mn", "Mc")
-    )
+    char_count = spoken_char_count(tokens)
     analysis = ScriptAnalysis(
         text=text,
         language_hint=detect_language(text),
@@ -335,19 +340,16 @@ def _collect_warnings(a: ScriptAnalysis) -> list[ScriptWarning]:
                 message=f"{a.word_count} words is a long script. Generation may take a while.",
             )
         )
-    devanagari, latin, tamil = _script_counts(text)
-    if devanagari and latin:
+    counts = _script_counts(text)
+    names = {"hi": "Hindi (Devanagari)", "ta": "Tamil", "ru": "Cyrillic", "en": "Latin"}
+    scripts = [name for language, name in names.items() if counts[language]]
+    if len(scripts) > 1:
+        mixed = f"{', '.join(scripts[:-1])} and {scripts[-1]}"
+        coverage = "both" if len(scripts) == 2 else "all of them"
         out.append(
             ScriptWarning(
                 code="mixed_scripts",
-                message="Your script mixes Hindi (Devanagari) and Latin text. Pick a voice and font that cover both.",
-            )
-        )
-    elif tamil and latin:
-        out.append(
-            ScriptWarning(
-                code="mixed_scripts",
-                message="Your script mixes Tamil and Latin text. Pick a voice and font that cover both.",
+                message=f"Your script mixes {mixed} text. Pick a voice and font that cover {coverage}.",
             )
         )
     return out

@@ -55,6 +55,37 @@ def test_tamil_with_a_few_latin_words_is_still_tamil():
     assert detect_language("இது ஒரு YouTube வீடியோ ஆகும்") == "ta"
 
 
+def test_russian():
+    a = analyze_script("Привет, мир! За окном идёт дождь.")
+    assert a.language_hint == "ru"
+    assert len(a.sentences) == 2
+    assert a.word_count == 6
+    assert not a.warnings
+
+
+@pytest.mark.parametrize("text,language", [
+    ("Смотрите наш ролик на YouTube.", "ru"),
+    ("Say привет to the team.", "en"),
+    ("cat кот", "en"),  # Latin wins ties, as with the other scripts.
+])
+def test_mixed_cyrillic_latin(text, language):
+    a = analyze_script(text)
+    assert a.language_hint == language
+    warning = next(w for w in a.warnings if w.code == "mixed_scripts")
+    assert "Cyrillic" in warning.message and "Latin" in warning.message
+
+
+def test_cyrillic_marks_and_symbols_are_not_letters():
+    assert detect_language("\u0482\u0483 123") == "unknown"
+
+
+def test_warning_names_all_scripts_once():
+    a = analyze_script("Привет, नमस्ते, hello!")
+    warnings = [w for w in a.warnings if w.code == "mixed_scripts"]
+    assert len(warnings) == 1
+    assert all(name in warnings[0].message for name in ("Cyrillic", "Devanagari", "Latin"))
+
+
 def test_dash_attaches_to_previous_word():
     a = analyze_script("Wait — what?!")
     assert a.word_count == 2

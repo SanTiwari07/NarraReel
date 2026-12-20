@@ -44,6 +44,9 @@ def _hl(mode="word", scale=1.15, box=False, box_color="#FF3B6B", pad=14):
 PRESETS = [
     _style("bold-pop", "Bold Pop", _font("montserrat-black", 100, True), _colors(),
            6, 3, _layout(3, 2, "lower_middle"), _hl("word", 1.15), {"in": "pop", "duration_ms": 120}),
+    _style("comic", "Comic", _font("bangers-regular", 120, True, 2),
+           _colors(highlight="#FFDF00", shadow="#E52B50"), 9, 6, _layout(3, 2, "lower_middle"),
+           _hl("word", 1.15), {"in": "bounce", "duration_ms": 150}),
     _style("karaoke", "Karaoke Highlight", _font("montserrat-extrabold", 84, False),
            _colors(highlight="#3DFF9A"), 5, 2, _layout(6, 2, "lower_middle"),
            _hl("karaoke", 1.0), {"in": "fade", "duration_ms": 120}),
