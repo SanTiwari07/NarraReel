@@ -218,6 +218,28 @@ def test_youtube_format_uses_landscape(tmp_path):
     assert (info["streams"][0]["width"], info["streams"][0]["height"]) == (1920, 1080)
 
 
+def test_rerender_uses_effective_loudness_and_respects_project_override(tmp_path, monkeypatch):
+    ws = Workspace.create(tmp_path / "jobs")
+    eng = FakeEngine()
+    p = project(format="audio")
+    monkeypatch.setenv("NARRAREEL_LUFS", "-14")
+    first = make_video(p, ws, engine=eng)
+    original = first.audio_wav.read_bytes()
+    calls = eng.calls
+
+    # Reuse raw sentences but normalize them again when the default changes.
+    monkeypatch.setenv("NARRAREEL_LUFS", "-21")
+    second = make_video(p, ws, engine=eng, reuse_audio=True)
+    assert second.audio_wav.read_bytes() != original
+    assert eng.calls == calls
+
+    p.export.loudness_lufs = -21.0
+    monkeypatch.setenv("NARRAREEL_LUFS", "-16")
+    events = []
+    make_video(p, ws, engine=eng, reuse_audio=True, progress=events.append)
+    assert any(e.message == "Reusing narration" for e in events)
+
+
 def test_rerender_reuses_voice_without_new_tts(tmp_path):
     ws = Workspace.create(tmp_path / "jobs")
     eng = FakeEngine()

@@ -106,3 +106,24 @@ python -m narrareel speak docs/assets/demo-script.txt --voice kokoro:af_heart --
 ```
 
 The command prints the folder containing `voice.wav`, `voice.mp3`, `words.json` and `captions.srt`.
+
+## Ollama voices are missing
+
+> `Could not reach the speech server at http://localhost:11434.`
+>
+> `Ollama could not find 'phonon'.`
+
+The first message means NarraReel could not reach the server. Start Ollama or run `ollama serve`
+in another terminal. The second means the server answered but lacks the selected model.
+On an Apple silicon Mac with speech support, install the model on the server and check it.
+
+```sh
+ollama pull phonon
+python -m narrareel prepare ollama
+python -m narrareel voices --engine ollama
+```
+
+If Ollama reports that the MLX runtime is unavailable, use [Kokoro](#edge-voices-fail-offline)
+or [configure another speech server](../README.md#local-speech-with-ollama). In the voice picker,
+expand **Connect an Ollama speech server** and select **Check again** after starting the server
+or installing a model. Restart NarraReel if you changed its environment variables.

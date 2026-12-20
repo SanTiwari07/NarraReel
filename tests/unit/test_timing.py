@@ -1,8 +1,8 @@
 import pytest
 
 from narrareel.models import WordTiming
-from narrareel.script import analyze_script
-from narrareel.timing.estimate import estimate_timings, syllable_estimate
+from narrareel.script import analyze_script, estimate
+from narrareel.timing.estimate import estimate_script_timings, estimate_timings, syllable_estimate
 from narrareel.timing.native import map_words_to_tokens, native_timings
 from narrareel.timing.quality import enforce_quality
 
@@ -98,6 +98,30 @@ def test_native_timings_clamped_to_clip():
 def test_syllable_estimate(word, expected):
     assert syllable_estimate(word) == pytest.approx(expected, abs=1.01)
     assert syllable_estimate(word) >= 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["வணக்கம் உலகம்! தமிழில் பேசலாம்.", "नमस्ते दुनिया। हिंदी बोलिए।", "Всем привет! Доброе утро."],
+)
+def test_preview_and_script_duration_agree_across_scripts(text):
+    analysis = analyze_script(text)
+    for speed in (1.0, 1.25):
+        words, total = estimate_script_timings(analysis, speed=speed)
+        assert total == pytest.approx(estimate(analysis, speed=speed).total_seconds)
+        assert_ordered([(w.start, w.end) for w in words], 0, total)
+
+
+@pytest.mark.parametrize(
+    "short, long, syllables",
+    [("В", "молоко", 3), ("я", "ЁЛОЧКА", 3), ("உ", "வணக்கம்", 3), ("நீ", "தமிழ்", 2)],
+)
+def test_estimated_word_timing_weights_vowels_and_consonant_clusters(short, long, syllables):
+    assert syllable_estimate(short) == 1
+    assert syllable_estimate(long) == syllables
+    first, second = estimate_timings(toks(f"{short} {long}"), 0, (1.0, 4.0))
+    assert second.end - second.start == pytest.approx((first.end - first.start) * syllables)
+    assert first.start == 1.0 and second.end == pytest.approx(4.0)
 
 
 def test_estimate_fills_span_and_is_monotonic():

@@ -318,8 +318,9 @@ export function AiVoiceStep() {
   )
 
   const stopAudio = () => {
-    audio.current?.pause()
+    const sample = audio.current
     audio.current = null
+    sample?.pause()
     setPlaying(null)
   }
 

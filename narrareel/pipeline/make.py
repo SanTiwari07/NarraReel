@@ -114,11 +114,11 @@ def _read_words(ws: Workspace) -> list[WordTiming]:
     return [WordTiming.model_validate(w) for w in ws.read_json("words.json")]
 
 
-def _narration_key(project: ProjectConfig, engine: TTSEngine) -> str:
+def _narration_key(project: ProjectConfig, engine: TTSEngine, loudness: float) -> str:
     """A restyle can reuse narration only if all speech inputs still match."""
     inputs = [
         project.script, project.voice.model_dump(), project.duration.model_dump(),
-        project.export.loudness_lufs, engine.version, engine.cache_voice_key(project.voice),
+        loudness, engine.version, engine.cache_voice_key(project.voice),
     ]
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
@@ -148,7 +148,10 @@ def make_video(
 
     # ---- narration
     engine = engine or get_engine(project.voice.engine)
-    narration_key = _narration_key(project, engine)
+    loudness = project.export.loudness_lufs
+    if loudness is None:
+        loudness = config.load_settings().loudness_lufs
+    narration_key = _narration_key(project, engine, loudness)
     stored = ws.read_json("project.json") if reuse_audio and ws.file("project.json").is_file() else {}
     if (
         reuse_audio and all(ws.file(name).is_file() for name in ("voice.wav", "voice.mp3", "words.json"))
@@ -168,7 +171,7 @@ def make_video(
             target_seconds=d.target_seconds,
             pause_scale=d.pause_scale,
             plan_option="speed_only" if d.option == "speed_only" else "adjust_delivery",
-            loudness=project.export.loudness_lufs,
+            loudness=loudness,
             progress=_stage_progress(progress, 0.0, 0.65),
             cancel=cancel,
             engine=engine,

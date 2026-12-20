@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from ..models import Token, WordTiming
 
 _VOWEL_GROUPS = re.compile(r"[aeiouy]+")
+_RUSSIAN_VOWELS = frozenset("аеёиоуыэюя")
 _SOFT_PUNCT = (",", ";", ":")
 _HARD_PUNCT = (".", "!", "?", "…", "।", "॥")
 _CLOSERS = "\"'”’)]"
@@ -22,18 +23,19 @@ def syllable_estimate(text: str) -> float:
     """Rough spoken length of a token in 'syllables' (min 1)."""
     letters = [ch for ch in text if ch.isalpha()]
     digits = sum(ch.isdigit() for ch in text)
-    devanagari = [ch for ch in letters if "ऀ" <= ch <= "ॿ"]
-    if devanagari:
-        # one base letter per consonant+vowel-sign cluster; a virama joins two letters
-        joined = text.count("्")
-        return max(1.0, len(devanagari) - joined) + digits * 1.5
+    # Count the base letters. A Devanagari virama or Tamil pulli suppresses a vowel.
+    indic = sum("\u0900" <= ch <= "\u097f" or "\u0b80" <= ch <= "\u0bff" for ch in letters)
+    if indic:
+        indic = max(1, indic - text.count("\u094d") - text.count("\u0bcd"))
+    # Each written Russian vowel contributes a syllable, including adjacent vowels.
+    russian = sum(ch.lower() in _RUSSIAN_VOWELS for ch in letters)
     latin = "".join(ch for ch in unicodedata.normalize("NFKD", "".join(letters)) if ch.isascii())
     latin = latin.lower()
     count = len(_VOWEL_GROUPS.findall(latin))
     if count > 1 and latin.endswith("e") and not latin.endswith(("le", "ee", "ie")):
         count -= 1  # silent final e
     base = max(1.0, float(count)) if latin else 0.0
-    return max(1.0, base + digits * 1.5)
+    return max(1.0, base + indic + russian + digits * 1.5)
 
 
 def _punct_weight(text: str) -> float:
@@ -88,7 +90,7 @@ def estimate_script_timings(
     Returns the words and the estimated total length in seconds.
     """
     from ..script import duration as dur
-    from ..script.analyze import synthesis_units
+    from ..script.analyze import spoken_char_count, synthesis_units
 
     cps = cps or dur.default_cps(analysis.language_hint)
     units = synthesis_units(analysis)
@@ -97,7 +99,7 @@ def estimate_script_timings(
     words: list[WordTiming] = []
     for i, unit in enumerate(units):
         tokens = analysis.tokens[unit.token_start : unit.token_end]
-        chars = sum(1 for t in tokens for ch in t.text if ch.isalnum())
+        chars = spoken_char_count(tokens)
         seconds = max(0.15, chars / (cps * speed))
         words.extend(estimate_timings(tokens, unit.token_start, (cursor, cursor + seconds)))
         cursor += seconds + (pauses[i] if i < len(pauses) else 0.0)

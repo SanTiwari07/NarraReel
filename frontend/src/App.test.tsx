@@ -155,6 +155,26 @@ describe('voice and caption choices', () => {
     }
   })
 
+  it('ignores an error fired synchronously when stopping a voice sample', async () => {
+    mockApi({ '/api/voices': [zoey] })
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {})
+      .mockImplementationOnce(function (this: HTMLMediaElement) {
+        this.dispatchEvent(new Event('error'))
+      })
+    try {
+      render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+      fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Zoey' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Stop a sample of Zoey' }))
+      expect(pause).toHaveBeenCalledTimes(1)
+      expect(useSession.getState().toasts).toEqual([])
+    } finally {
+      play.mockRestore()
+      pause.mockRestore()
+    }
+  })
+
   it('can retry the voice catalog when it fails to load', async () => {
     const routes = mockApi()
     delete routes['/api/voices']
