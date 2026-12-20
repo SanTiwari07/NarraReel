@@ -303,8 +303,10 @@ def test_preview_transparent_uses_neutral_backdrop():
 
 def test_cli_formats_styles_fonts_json():
     assert len(json.loads(runner.invoke(app, ["formats", "--json"]).output)) == 5
-    assert len(json.loads(runner.invoke(app, ["styles", "--json"]).output)) == 10
-    assert len(json.loads(runner.invoke(app, ["fonts", "--json"]).output)) >= 15
+    styles = json.loads(runner.invoke(app, ["styles", "--json"]).output)
+    assert len(styles) == 11 and "comic" in {s["id"] for s in styles}
+    fonts = json.loads(runner.invoke(app, ["fonts", "--json"]).output)
+    assert "Noto Sans Tamil" in {f["family"] for f in fonts}
 
 
 def test_cli_preview_writes_png(tmp_path):

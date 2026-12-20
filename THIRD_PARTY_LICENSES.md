@@ -32,6 +32,7 @@ PSF, MPL-2.0, HPND/MIT-CMU or LGPL.
 | `[clone]` | PyTorch, torchaudio | BSD-3-Clause | ML runtime |
 | `[server]` | FastAPI, Starlette | MIT / BSD-3-Clause | Web API |
 | `[server]` | uvicorn, sse-starlette, python-multipart | BSD-3-Clause / BSD-3-Clause / Apache-2.0 | Web server pieces |
+| `[dev]` | HTTPX / [HTTPX2](https://pypi.org/project/httpx2/) | BSD-3-Clause | HTTP client for API tests, selected by Python version |
 
 **Why GPL inside an optional extra is fine:** GPL is an open-source licence. The concern is
 distributing a *combined* work. NarraReel never copies GPL code into its repository; users who
@@ -56,6 +57,13 @@ Chatterbox output carries Resemble AI's Perth watermark. NarraReel keeps it enab
 | Program | Licence | Use |
 |---|---|---|
 | ffmpeg (with libass) | LGPL-2.1+ or GPL-2+ depending on the build | Called as a separate program: decoding, effects, rendering |
+| [Ollama](https://github.com/ollama/ollama/blob/main/LICENSE) | MIT | Optional speech server managed by the user |
+
+The speech engine calls a user-configured server. NarraReel does not distribute or download
+[Phonon weights](https://ollama.com/library/phonon). The default English 31M checkpoint uses
+[Apache-2.0](https://ollama.com/library/phonon%3Alatest/blobs/58d1e17ffe51).
+The 40M checkpoints, including [40M English](https://ollama.com/library/phonon%3A40m-en/blobs/3d9ebb953cb1),
+use CC BY-NC 4.0 and are restricted to noncommercial use. Check the licence of any other model you serve.
 
 ## Fonts (Phase 2)
 
@@ -80,6 +88,7 @@ Only OFL-1.1 or Apache-2.0 fonts are bundled, each next to its licence file unde
 | Kanit | OFL-1.1 | [Google Fonts](https://fonts.google.com/specimen/Kanit) |
 | Roboto Condensed | OFL-1.1 | [Google Fonts](https://fonts.google.com/specimen/Roboto+Condensed) |
 | Noto Sans Devanagari | OFL-1.1 | [Google Fonts](https://fonts.google.com/specimen/Noto+Sans+Devanagari) |
+| Noto Sans Tamil | OFL-1.1 | [Google Fonts](https://fonts.google.com/specimen/Noto+Sans+Tamil) |
 
 ## Not used (and why)
 

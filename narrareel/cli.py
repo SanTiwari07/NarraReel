@@ -137,7 +137,7 @@ def doctor(json_out: Annotated[bool, typer.Option("--json", help="Machine-readab
     for info in engines:
         s = info.status
         if s.available and not s.needs_download:
-            add(info.display_name, True, "ready", core=info.id == "edge")
+            add(info.display_name, True, s.reason or "ready", core=info.id == "edge")
         elif s.available:
             add(info.display_name, None, f"{s.reason} (~{s.download_size_mb} MB)", core=False)
         else:
@@ -175,7 +175,7 @@ def doctor(json_out: Annotated[bool, typer.Option("--json", help="Machine-readab
 @app.command()
 @friendly_errors
 def voices(
-    engine: Annotated[str | None, typer.Option(help="edge, kokoro, ...")] = None,
+    engine: Annotated[str | None, typer.Option(help="edge, kokoro, ollama, chatterbox or qwen")] = None,
     lang: Annotated[str | None, typer.Option(help="Language prefix, e.g. en, en-US, hi")] = None,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ):
@@ -268,7 +268,7 @@ def prepare(
     engine: Annotated[str, typer.Argument(help="Engine to download/load models for, e.g. kokoro")],
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask before downloading")] = False,
 ):
-    """Download and load the models an engine needs (one-time)."""
+    """Prepare a voice model, or check a separately managed Ollama speech server."""
     from .engines.registry import get_engine
 
     eng = get_engine(engine)
@@ -289,7 +289,7 @@ def prepare(
 def speak(
     script: Annotated[str, typer.Argument(help="Script file ('-' reads stdin)")],
     voice: Annotated[str, typer.Option(help="<engine>:<voice>")] = DEFAULT_VOICE,
-    speed: Annotated[float | None, typer.Option(help="0.5 - 2.0 (not with --target)")] = None,
+    speed: Annotated[float | None, typer.Option(min=0.5, max=2.0, help="0.5 - 2.0 (not with --target)")] = None,
     target: Annotated[str | None, typer.Option(help="Exact length: 60s, 6m, 1:30 ...")] = None,
     energy: Annotated[float, typer.Option(min=0.0, max=1.0, help="0 calm .. 1 hype")] = 0.5,
     output: Annotated[Path | None, typer.Option("-o", "--output", help="Output folder")] = None,
@@ -367,7 +367,7 @@ def make(
         Path | None, typer.Option("--project", help="A .narrareel.json project file")
     ] = None,
     voice: Annotated[str, typer.Option(help="<engine>:<voice>")] = DEFAULT_VOICE,
-    speed: Annotated[float | None, typer.Option(help="0.5 - 2.0 (not with --target)")] = None,
+    speed: Annotated[float | None, typer.Option(min=0.5, max=2.0, help="0.5 - 2.0 (not with --target)")] = None,
     target: Annotated[str | None, typer.Option(help="Exact length: 60s, 6m, 1:30 ...")] = None,
     energy: Annotated[float, typer.Option(min=0.0, max=1.0, help="0 calm .. 1 hype")] = 0.5,
     format: Annotated[str, typer.Option(help="reels, youtube, square, portrait, audio")] = "reels",
@@ -536,7 +536,7 @@ def _is_loopback(host: str) -> bool:
 @friendly_errors
 def serve(
     host: Annotated[str | None, typer.Option(help="Bind address (default 127.0.0.1)")] = None,
-    port: Annotated[int | None, typer.Option(help="Port (default 8765)")] = None,
+    port: Annotated[int | None, typer.Option(min=1, max=65535, help="Port (default 8765)")] = None,
     open_browser: Annotated[bool, typer.Option("--open", help="Open the app in your browser")] = False,
     dev: Annotated[bool, typer.Option("--dev", help="Allow the Vite dev server (CORS)")] = False,
     demo: Annotated[
@@ -546,6 +546,7 @@ def serve(
     """Start the NarraReel web app and API."""
     import threading
     import webbrowser
+    from urllib.parse import urlencode
 
     from .errors import DependencyMissing
 
@@ -568,11 +569,20 @@ def serve(
             )
         typer.secho(f"Warning: listening on {bind}; anyone with the token can use this server.",
                     fg=typer.colors.YELLOW, err=True)  # fmt: skip
-    url = f"http://{'127.0.0.1' if _is_loopback(bind) else bind}:{number}"
-    if open_browser:
-        threading.Timer(1.2, lambda: webbrowser.open(url + (f"/?token={token}" if token else ""))).start()
-    typer.echo(f"NarraReel is running at {url}  (Ctrl+C to stop)")
-    uvicorn.run(create_app(dev=dev, token=token, demo=demo), host=bind, port=number, log_level="warning")
+    address = f"[{bind}]" if ":" in bind else bind
+    url = f"http://{address}:{number}"
+
+    class LocalServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                typer.echo(f"NarraReel is running at {url}  (Ctrl+C to stop)")
+                if open_browser:
+                    target = url + ("/?" + urlencode({"token": token}) if token else "")
+                    threading.Thread(target=webbrowser.open, args=(target,), daemon=True).start()
+
+    application = create_app(dev=dev, token=token, demo=demo)
+    LocalServer(uvicorn.Config(application, host=bind, port=number, log_level="warning")).run()
 
 
 # ------------------------------------------------------------------- clone

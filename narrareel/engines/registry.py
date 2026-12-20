@@ -13,6 +13,7 @@ from .base import TTSEngine
 ENGINES: dict[str, str] = {
     "edge": "narrareel.engines.edge:EdgeEngine",
     "kokoro": "narrareel.engines.kokoro:KokoroEngine",
+    "ollama": "narrareel.engines.ollama:OllamaEngine",
     "chatterbox": "narrareel.engines.chatterbox:ChatterboxEngine",
     "qwen": "narrareel.engines.qwen:QwenEngine",
 }
@@ -24,8 +25,12 @@ _lock = threading.Lock()
 def get_engine(engine_id: str) -> TTSEngine:
     """Return the (cached) engine instance. Importing never needs the heavy extras."""
     with _lock:
-        if engine_id in _instances:
-            return _instances[engine_id]
+        cached = _instances.get(engine_id)
+        if cached is not None:
+            # Existing third-party engines may implement only the original interface.
+            current = getattr(cached, "configuration_current", None)
+            if current is None or current():
+                return cached
         target = ENGINES.get(engine_id)
         if target is None:
             known = ", ".join(sorted(ENGINES))
@@ -54,9 +59,11 @@ def register_engine(engine_id: str, target: str) -> None:
         _instances.pop(engine_id, None)
 
 
-def available_engines() -> list[EngineInfo]:
+def available_engines(*, exclude: frozenset[str] = frozenset()) -> list[EngineInfo]:
     infos: list[EngineInfo] = []
     for engine_id in ENGINES:
+        if engine_id in exclude:
+            continue
         try:
             engine = get_engine(engine_id)
         except EngineError:
@@ -72,20 +79,25 @@ def available_engines() -> list[EngineInfo]:
     return infos
 
 
-def list_voices(engine_id: str | None = None, language: str | None = None) -> list[VoiceInfo]:
+def list_voices(
+    engine_id: str | None = None, language: str | None = None, *, exclude: frozenset[str] = frozenset()
+) -> list[VoiceInfo]:
     """Voices of one engine, or of every engine that is usable right now."""
     ids = [engine_id] if engine_id else list(ENGINES)
     voices: list[VoiceInfo] = []
     for eid in ids:
+        if eid in exclude:
+            continue
         try:
             engine = get_engine(eid)
         except EngineError:
             if engine_id:
                 raise
             continue  # an engine that cannot even be imported is simply not offered
-        if not engine.status().available:
+        status = engine.status()
+        if not status.available:
             if engine_id:
-                raise EngineUnavailable(engine.status().reason or f"{eid} is not available.")
+                raise EngineUnavailable(status.reason or f"{eid} is not available.")
             continue
         voices.extend(engine.list_voices(language))
     return voices

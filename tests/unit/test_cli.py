@@ -105,6 +105,45 @@ def test_speak_bad_voice_reference(script_file):
     assert res.exit_code == 1 and "<engine>:<voice>" in res.output
 
 
+@pytest.mark.parametrize("command", ["speak", "make"])
+@pytest.mark.parametrize("speed", ["0", "2.5"])
+def test_reject_invalid_speed_at_the_command_line(script_file, command, speed):
+    result = runner.invoke(app, [command, str(script_file), "--speed", speed])
+    assert result.exit_code == 2 and "speed" in result.output
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_serve_announces_and_opens_only_after_binding(monkeypatch, started):
+    import asyncio
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    opened = threading.Event()
+    targets = []
+
+    async def startup(self, sockets=None):
+        self.started = started
+
+    def open_browser(url):
+        targets.append(url)
+        opened.set()
+
+    monkeypatch.setattr(uvicorn.Server, "startup", startup)
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self: asyncio.run(self.startup()))
+    monkeypatch.setattr(webbrowser, "open", open_browser)
+    monkeypatch.setenv("NARRAREEL_TOKEN", "token+with&symbols")
+    result = runner.invoke(app, ["serve", "--host", "::1", "--port", "8766", "--open"])
+    assert result.exit_code == 0, result.output
+    assert ("running at http://[::1]:8766" in result.output) == started
+    assert "token" not in result.output
+    if started:
+        assert opened.wait(2) and targets == ["http://[::1]:8766/?token=token%2Bwith%26symbols"]
+    else:
+        assert not targets
+
+
 def test_voices_json_edge():
     res = runner.invoke(app, ["voices", "--engine", "edge", "--lang", "en-US", "--json"])
     assert res.exit_code == 0

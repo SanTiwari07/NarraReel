@@ -66,6 +66,7 @@ def test_engines_and_voices(client):
 def test_root_without_built_ui_explains(client):
     r = client.get("/")
     assert r.status_code == 200 and "not built" in r.json()["message"]
+    assert "npm ci" in r.json()["hint"] and "npm run build:wheel" in r.json()["hint"]
 
 
 # ------------------------------------------------------------------ script
@@ -78,6 +79,17 @@ def test_analyze(client):
     assert d["word_count"] == 18 and d["paragraph_count"] == 2 and d["sentence_count"] == 3
     assert d["estimate"]["total_seconds"] > 5
     assert len(d["sentences"]) == 3 and d["sentences"][0]["seconds"] > 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["வணக்கம் உலகம். இது தமிழ்.", "नमस्ते दुनिया। आज का दिन।", "Доброе утро! Привет, мир."],
+)
+def test_sentence_estimates_add_up_to_speech_duration(client, text):
+    data = client.post("/api/analyze", json={"text": text}).json()
+    assert len(data["sentences"]) == 2
+    seconds = sum(s["seconds"] for s in data["sentences"])
+    assert seconds == pytest.approx(data["estimate"]["speech_seconds"])
 
 
 def test_analyze_empty_script_is_zero_not_error(client):
@@ -149,7 +161,8 @@ def test_fonts_list_preview_upload(client):
 
 
 def test_presets_and_save_user_style(client):
-    assert len(client.get("/api/presets/styles").json()) == 10
+    presets = client.get("/api/presets/styles").json()
+    assert len(presets) == 11 and "comic" in {s["id"] for s in presets}
     assert {f["id"] for f in client.get("/api/presets/formats").json()} >= {"reels", "youtube"}
     r = client.post("/api/presets/styles", json={
         "name": "My Look", "preset": "boxed", "overrides": {"colors": {"text": "#00FF00"}}})

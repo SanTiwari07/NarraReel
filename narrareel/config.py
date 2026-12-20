@@ -109,6 +109,9 @@ class Settings:
     token: str | None
     keep_jobs: int
     loudness_lufs: float
+    ollama_host: str = "http://localhost:11434"
+    ollama_model: str = "phonon"
+    ollama_voice: str = "default"
 
 
 def _file_config() -> dict:
@@ -140,4 +143,7 @@ def load_settings() -> Settings:
         token=pick("NARRAREEL_TOKEN", "token", None),
         keep_jobs=int(pick("NARRAREEL_KEEP_JOBS", "keep_jobs", 20)),
         loudness_lufs=float(pick("NARRAREEL_LUFS", "loudness_lufs", -14.0)),
+        ollama_host=str(pick("NARRAREEL_OLLAMA_HOST", "ollama_host", Settings.ollama_host)).strip().rstrip("/"),
+        ollama_model=str(pick("NARRAREEL_OLLAMA_MODEL", "ollama_model", Settings.ollama_model)).strip(),
+        ollama_voice=str(pick("NARRAREEL_OLLAMA_VOICE", "ollama_voice", Settings.ollama_voice)).strip() or "default",
     )
