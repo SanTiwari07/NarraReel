@@ -17,6 +17,7 @@ from .. import config
 from ..audio.process import SAMPLE_RATE, decode_to_float32
 from ..errors import EngineError
 from ..models import EngineCapabilities, EngineStatus, VoiceInfo, VoiceSelection
+from ..script import director
 from .base import SentenceAudio, TTSEngine
 
 log = logging.getLogger("narrareel.engines.edge")
@@ -239,8 +240,16 @@ class EdgeEngine(TTSEngine):
         return not is_multilingual_voice(voice.voice_id)
 
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
+        return self._speak(text, voice, mood=None)
+
+    def synthesize_unit(self, unit, voice: VoiceSelection, *, beat_idx: int = 0) -> SentenceAudio:
+        return self._speak(unit.text, voice, mood=unit.mood)
+
+    def _speak(self, text: str, voice: VoiceSelection, *, mood: str | None) -> SentenceAudio:
         if is_multilingual_voice(voice.voice_id):
             rate, pitch, volume = "+0%", "+0Hz", "+0%"
+        elif mood:
+            rate, pitch, volume = director.edge_mood_prosody(mood, voice.energy, voice.speed)
         else:
             rate, pitch, volume = energy_to_prosody(voice.energy, voice.speed)
         last_error: Exception | None = None
