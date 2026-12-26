@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { MOOD_CUES, REACTION_CUES } from '../lib/delivery'
+import { EXPRESSIVE_DEMO_SCRIPT, MOOD_CUES, REACTION_CUES } from '../lib/delivery'
 import { formatDuration } from '../lib/time'
 import { SCRIPT_GUIDES } from '../lib/scripts'
 import { useDraft } from '../state/project'
@@ -61,6 +61,7 @@ export function ScriptStep() {
   }
 
   const longest = a ? Math.max(...a.sentences.map((s) => s.seconds), 1) : 1
+  const cueCount = a?.director_tags ?? 0
 
   return (
     <div className="step">
@@ -132,6 +133,12 @@ export function ScriptStep() {
               <>
                 <strong>{plural(a.word_count, 'word')}</strong> in {plural(a.sentence_count, 'sentence')}. About{' '}
                 <strong>{formatDuration(a.estimate.total_seconds)}</strong> to read aloud.
+                {cueCount > 0 && (
+                  <span className="script-cues">
+                    {' · '}
+                    {plural(cueCount, 'voice cue')} (hidden from captions)
+                  </span>
+                )}
               </>
             ) : (
               <>Nothing here yet. Type, paste, or drop in a text file.</>
@@ -148,9 +155,16 @@ export function ScriptStep() {
               e.target.value = ''
             }}
           />
-          <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-            Open a text file
-          </Button>
+          <div className="script-box__actions">
+            {!script.trim() && (
+              <Button variant="text" onClick={() => patch({ script: EXPRESSIVE_DEMO_SCRIPT })}>
+                Try expressive demo
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => fileRef.current?.click()}>
+              Open a text file
+            </Button>
+          </div>
         </div>
       </div>
 
