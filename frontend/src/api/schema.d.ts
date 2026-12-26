@@ -226,6 +226,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voices/emotion-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Emotion References */
+        get: operations["emotion_references_api_voices_emotion_references_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voices/custom/{voice_id}/models": {
         parameters: {
             query?: never;
@@ -1184,6 +1201,13 @@ export interface components {
              * @default false
              */
             expressive: boolean;
+            /** Emotion Ref */
+            emotion_ref?: string | null;
+            /**
+             * Emotion Strength
+             * @default 0.5
+             */
+            emotion_strength: number;
         };
     };
     responses: never;
@@ -1572,6 +1596,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceProfile"][];
+                };
+            };
+        };
+    };
+    emotion_references_api_voices_emotion_references_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
                 };
             };
         };

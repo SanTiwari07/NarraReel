@@ -518,6 +518,32 @@
         }
       }
     },
+    "/api/voices/emotion-references": {
+      "get": {
+        "tags": [
+          "voices"
+        ],
+        "summary": "Emotion References",
+        "operationId": "emotion_references_api_voices_emotion_references_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Emotion References Api Voices Emotion References Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/voices/custom/{voice_id}/models": {
       "get": {
         "tags": [
@@ -3017,6 +3043,24 @@
             "type": "boolean",
             "title": "Expressive",
             "default": false
+          },
+          "emotion_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emotion Ref"
+          },
+          "emotion_strength": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Emotion Strength",
+            "default": 0.5
           }
         },
         "type": "object",

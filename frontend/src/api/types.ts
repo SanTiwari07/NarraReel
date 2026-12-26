@@ -15,6 +15,13 @@ export interface ProgressEvent {
   message: string
 }
 
+export interface EmotionReferenceInfo {
+  emotion: string
+  speaker: string
+  seconds: number
+  direction: string
+}
+
 export interface PersonalModels {
   hardware: { gpu: string; vram_mib: number; free_vram_mib: number; ram_mib: number; available_ram_mib: number }
   recommended: 'qwen' | 'chatterbox' | 'none'

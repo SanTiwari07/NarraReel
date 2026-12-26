@@ -153,6 +153,8 @@ export const api = {
     await send(`/api/voices/custom/${encodeURIComponent(id)}/transcript`, { ...json({ digest, text }), method: 'PUT' })
   },
   customVoices: () => getJson<VoiceProfile[]>('/api/voices/custom'),
+  emotionReferences: (signal?: AbortSignal) =>
+    getJson<import('./types').EmotionReferenceInfo[]>('/api/voices/emotion-references', signal),
   checkRecording: async (blob: Blob): Promise<QualityReport> => {
     const form = new FormData()
     form.append('file', blob, 'recording.webm')
