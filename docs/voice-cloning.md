@@ -124,12 +124,22 @@ Listen to `out/voice.mp3`, then repeat with `--energy 0.2` and compare.
 
 NarraReel supports caption-clean inline voice cues that guide pacing and emotion without ever appearing in subtitles or word counts:
 
-- **Mood cues:** `[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`, `[calm]`, `[dramatic]`, `[sad]`, `[neutral]`
-- **Human reaction cues (Chatterbox Turbo):** `[chuckle]`, `[sigh]`, `[gasp]`, `[laugh]`, `[cough]`, `[clear throat]`
-- **Timing cues:** `[pause]` or `[pause 0.5s]`
+| Cue type | Supported tags | How NarraReel uses them |
+|---|---|---|
+| **Mood** | `[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`, `[calm]`, `[dramatic]`, `[sad]`, `[neutral]` | Steers Chatterbox per-beat intensity, Edge Neural prosody, subtle tempo shifts, beat pauses, and gentle mood EQ |
+| **Reaction** | `[chuckle]`, `[sigh]`, `[gasp]`, `[laugh]`, `[cough]`, `[clear throat]` | Spoken natively by **Chatterbox Turbo** in your cloned voice; stripped cleanly from captions and non-Turbo engines |
+| **Timing** | `[pause]` or `[pause 0.5s]` (0.15s–3.0s) | Inserts an exact dramatic beat filled with subtle `-56 dB` room tone when Expressive mode is active |
 
-In the Script step, click any tag in the cue bar to insert it at the cursor. In **Voice Studio**, toggle **Expressive pacing & emotion cues** (for per-beat emotion routing, dynamic beat pauses, and subtle room tone instead of dead digital silence) and switch between **Chatterbox** (per-beat intensity) and **Chatterbox Turbo** (fast generation with native reaction tags).
+In the Script step, click any tag in the cue bar to insert it at the cursor. In **Voice Studio**, toggle **Expressive pacing & emotion cues** (for thought-group phrasing, per-beat emotion routing, dynamic beat pauses, and subtle room tone instead of dead digital silence) and switch between **Chatterbox** (per-beat intensity) and **Chatterbox Turbo** (fast generation at ~2× real-time speed with native reaction tags).
 
 ```bash
 narrareel speak script.txt --voice chatterbox:my-voice --voice-style turbo --expressive -o out/
 ```
+
+### Local Chatterbox Turbo weight lookup
+
+Chatterbox Turbo automatically reuses cached weights if present before attempting a download, checking in order:
+
+1. `NARRAREEL_TURBO_DIR` (if set)
+2. `<models_dir>/chatterbox-turbo`
+3. Your local Hugging Face cache (`ResembleAI/chatterbox-turbo`)
