@@ -27,7 +27,7 @@ import numpy as np
 from .. import config, model_store
 from ..errors import EngineError, EngineUnavailable
 from ..models import EngineCapabilities, EngineStatus, VoiceInfo, VoiceSelection
-from ..script import director
+from ..script import director, emotion_refs
 from ..voices import get_profile, list_profiles, reference_path
 from . import personal
 from .base import ProgressFn, SentenceAudio, TTSEngine
@@ -163,6 +163,7 @@ class ChatterboxEngine(TTSEngine):
 
     def __init__(self) -> None:
         self._models: dict[str, object] = {}
+        self._cond_cache: dict[tuple[str, str, str, float], object] = {}
         self._lock = threading.Lock()
         self._device: str | None = None
 
@@ -235,9 +236,10 @@ class ChatterboxEngine(TTSEngine):
             progress(1.0, "Ready")
 
     def release(self) -> None:
-        if self._models:
+        if self._models or self._cond_cache:
             import gc
 
+            self._cond_cache.clear()
             self._models.clear()
             gc.collect()
             torch = sys.modules.get("torch")
@@ -251,7 +253,89 @@ class ChatterboxEngine(TTSEngine):
         ref = reference_path(voice.voice_id)
         digest = hashlib.sha256(ref.read_bytes()).hexdigest()[:16] if ref.is_file() else "missing"
         kind = pick_model(self._device_name(), get_profile(voice.voice_id).language, voice.style)
-        return f"{voice.voice_id}:{kind}:{digest}"
+        base = f"{voice.voice_id}:{kind}:{digest}"
+        if voice.emotion_ref:
+            base = f"{base}:emo={voice.emotion_ref}@{voice.emotion_strength:.2f}"
+        return base
+
+    def _prepare_dual_conditionals(
+        self,
+        model: object,
+        kind: str,
+        speaker_wav: Path,
+        emotion_wav: Path,
+        *,
+        strength: float,
+        exaggeration: float,
+    ) -> object | None:
+        """Build disentangled Conditionals: 100% target speaker timbre + blended T3 prosody tokens.
+
+        The authorized target speaker recording supplies 100% of ``s3gen`` acoustic timbre and
+        100% of ``ve`` speaker identity embedding. Only the tail fraction (``strength``) of the T3
+        conditioning prompt tokens is drawn from the emotion reference's most dynamic speech window.
+        Returns ``None`` if the loaded model object is a test stand-in without real internals.
+        """
+        if not all(hasattr(model, attr) for attr in ("s3gen", "ve", "t3", "device")):
+            return None
+        strength = min(1.0, max(0.0, float(strength)))
+        if strength <= 0.0:
+            return None
+
+        cache_key = (kind, str(speaker_wav), str(emotion_wav), round(strength, 3))
+        cached = self._cond_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        import librosa
+        import torch
+        from chatterbox.models.t3.modules.cond_enc import T3Cond
+
+        if kind == "turbo":
+            from chatterbox.tts_turbo import S3_SR, S3GEN_SR, Conditionals
+        elif kind == "multilingual":
+            from chatterbox.mtl_tts import S3_SR, S3GEN_SR, Conditionals
+        else:
+            from chatterbox.tts import S3_SR, S3GEN_SR, Conditionals
+
+        spk_24k, _ = librosa.load(str(speaker_wav), sr=S3GEN_SR)
+        spk_16k = librosa.resample(spk_24k, orig_sr=S3GEN_SR, target_sr=S3_SR)
+
+        dec_len = getattr(model, "DEC_COND_LEN", int(10 * S3GEN_SR))
+        enc_len = getattr(model, "ENC_COND_LEN", int(6 * S3_SR))
+        s3gen_ref_dict = model.s3gen.embed_ref(spk_24k[:dec_len], S3GEN_SR, device=model.device)  # type: ignore[attr-defined]
+        ve_embed = (
+            torch.from_numpy(model.ve.embeds_from_wavs([spk_16k], sample_rate=S3_SR))  # type: ignore[attr-defined]
+            .mean(axis=0, keepdim=True)
+            .to(model.device)  # type: ignore[attr-defined]
+        )
+
+        plen = model.t3.hp.speech_cond_prompt_len  # type: ignore[attr-defined]
+        s3_tokzr = model.s3gen.tokenizer  # type: ignore[attr-defined]
+        spk_toks, _ = s3_tokzr.forward([spk_16k[:enc_len]], max_len=plen)
+        spk_toks = torch.atleast_2d(spk_toks).to(model.device)  # type: ignore[attr-defined]
+
+        emo_16k, _ = librosa.load(str(emotion_wav), sr=S3_SR)
+        emo_win = emotion_refs.select_prosody_window(emo_16k, S3_SR, enc_len / S3_SR)
+        emo_toks, _ = s3_tokzr.forward([emo_win], max_len=plen)
+        emo_toks = torch.atleast_2d(emo_toks).to(model.device)  # type: ignore[attr-defined]
+
+        if strength >= 0.99:
+            t3_tokens = emo_toks
+        else:
+            n_emo = max(1, min(emo_toks.shape[1], int(round(plen * strength))))
+            n_spk = max(0, min(spk_toks.shape[1], plen - n_emo))
+            t3_tokens = torch.cat([spk_toks[:, :n_spk], emo_toks[:, :n_emo]], dim=1)
+
+        t3_cond = T3Cond(
+            speaker_emb=ve_embed,
+            cond_prompt_speech_tokens=t3_tokens,
+            emotion_adv=exaggeration * torch.ones(1, 1, 1),
+        ).to(device=model.device)  # type: ignore[attr-defined]
+        conds = Conditionals(t3_cond, s3gen_ref_dict)
+        if len(self._cond_cache) > 24:
+            self._cond_cache.clear()
+        self._cond_cache[cache_key] = conds
+        return conds
 
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
         with personal.activate(self.release):
@@ -277,25 +361,51 @@ class ChatterboxEngine(TTSEngine):
             exaggeration, cfg = director.chatterbox_params(mood, voice.energy)
         else:
             exaggeration, cfg = energy_to_params(voice.energy)
+
+        emo_ref = emotion_refs.resolve_emotion_reference(voice.emotion_ref, mood=mood)
         try:
             try:
                 import torch
 
-                seed = profile.seed + (beat_idx * 17 if (mood or voice.expressive) else 0)
+                seed = profile.seed + (beat_idx * 17 if (mood or voice.expressive or emo_ref) else 0)
                 torch.manual_seed(seed)
             except ImportError:  # the real chatterbox always brings torch; stand-ins may not
                 pass
-            kwargs: dict[str, object] = {"audio_prompt_path": str(ref)}
+            kwargs: dict[str, object] = {}
+            dual_conds = None
+            if emo_ref is not None and voice.emotion_strength > 0.0:
+                dual_conds = self._prepare_dual_conditionals(
+                    model,
+                    kind,
+                    ref,
+                    emo_ref.wav_path,
+                    strength=voice.emotion_strength,
+                    exaggeration=exaggeration,
+                )
+            if dual_conds is None:
+                kwargs["audio_prompt_path"] = str(ref)
+
             if kind == "multilingual":
                 kwargs.update(language_id=profile.language.split("-")[0].lower(),
                               exaggeration=exaggeration, cfg_weight=cfg)  # fmt: skip
+                if mood or voice.expressive:
+                    samp = director.chatterbox_sampling(mood, voice.energy)
+                    kwargs.update(temperature=samp["temperature"], top_p=samp["top_p"])
             elif kind == "original":
                 kwargs.update(exaggeration=exaggeration, cfg_weight=cfg)
+                if mood or voice.expressive:
+                    samp = director.chatterbox_sampling(mood, voice.energy)
+                    kwargs.update(temperature=samp["temperature"], top_p=samp["top_p"])
             else:
                 # Turbo's own loudness step turns the reference into float64 under NumPy 2 and then
                 # crashes; the reference is already loudness-normalised when the voice is saved.
                 kwargs.update(norm_loudness=False)
+                if mood or voice.expressive:
+                    samp = director.turbo_sampling(mood)
+                    kwargs.update(temperature=samp["temperature"], top_p=samp["top_p"])
             with self._lock:
+                if dual_conds is not None:
+                    model.conds = dual_conds  # type: ignore[attr-defined]
                 wav = model.generate(text, **kwargs)  # type: ignore[attr-defined]
             samples = wav.squeeze().detach().cpu().numpy().astype("float32")
         except (EngineError, EngineUnavailable):
