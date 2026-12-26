@@ -255,3 +255,33 @@ def test_speak_end_to_end_with_fake_engine(script_file, tmp_path):
         assert (out / name).is_file()
     registry.reset_instances()
     registry.ENGINES.pop("fake", None)
+
+
+@pytest.mark.skipif(not ff.available(), reason="ffmpeg not installed")
+def test_speak_expressive_and_voice_style_flags(tmp_path):
+    from narrareel.engines import registry
+
+    script = tmp_path / "expressive.txt"
+    script.write_text("[curious] Wait... [chuckle] can you hear the difference? [pause 0.5s]\n[excited] Yes!", encoding="utf-8")
+    registry.register_engine("fake", "tests.unit.fake_engine:FakeEngine")
+    try:
+        out = tmp_path / "out_exp"
+        res = runner.invoke(
+            app,
+            [
+                "speak", str(script),
+                "--voice", "fake:v1",
+                "--voice-style", "turbo",
+                "--expressive",
+                "-o", str(out),
+                "--json",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        srt = (out / "captions.srt").read_text(encoding="utf-8")
+        assert "[curious]" not in srt and "[chuckle]" not in srt and "[excited]" not in srt and "[pause" not in srt
+        bad = runner.invoke(app, ["speak", str(script), "--voice", "fake:v1", "--voice-style", "invalid"])
+        assert bad.exit_code != 0
+    finally:
+        registry.reset_instances()
+        registry.ENGINES.pop("fake", None)
