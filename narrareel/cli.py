@@ -650,8 +650,7 @@ def clean(
     from .pipeline.cache import SentenceCache
 
     removed = clean_jobs(keep=keep, max_age_days=days, dry_run=dry_run)
-    cache_root = config.data_dir() / "cache" / "sentences" if dry_run else None
-    cache_removed = SentenceCache(cache_root).clean(max_age_days=30, dry_run=dry_run)
+    cache_removed = SentenceCache(create=not dry_run).clean(max_age_days=30, dry_run=dry_run)
     if dry_run:
         for job in removed:
             typer.echo(f"Would remove job {job.name}")

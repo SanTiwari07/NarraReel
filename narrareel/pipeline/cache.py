@@ -44,8 +44,13 @@ def make_key(
 
 
 class SentenceCache:
-    def __init__(self, root: Path | None = None):
-        self.root = Path(root) if root else config.cache_dir() / "sentences"
+    def __init__(self, root: Path | None = None, *, create: bool = True):
+        if root is not None:
+            self.root = Path(root)
+        elif create:
+            self.root = config.cache_dir() / "sentences"
+        else:
+            self.root = config.data_dir() / "cache" / "sentences"
 
     def _path(self, key: str) -> Path:
         return self.root / key[:2] / f"{key}.npz"
