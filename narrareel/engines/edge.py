@@ -27,8 +27,13 @@ RETRY_DELAYS = (1.0, 2.0, 4.0)
 MAX_PARALLEL = 4
 
 # (id, name, accent, gender) - shown first in every list.
+# MultilingualNeural voices use Microsoft's newer conversational models with more natural cadence.
 CURATED: list[tuple[str, str, str, str]] = [
     ("en-US-AvaNeural", "Ava", "US", "female"),
+    ("en-US-AvaMultilingualNeural", "AvaMultilingual", "US", "female"),
+    ("en-US-AndrewMultilingualNeural", "AndrewMultilingual", "US", "male"),
+    ("en-US-EmmaMultilingualNeural", "EmmaMultilingual", "US", "female"),
+    ("en-US-BrianMultilingualNeural", "BrianMultilingual", "US", "male"),
     ("en-US-AndrewNeural", "Andrew", "US", "male"),
     ("en-US-JennyNeural", "Jenny", "US", "female"),
     ("en-US-GuyNeural", "Guy", "US", "male"),
@@ -68,6 +73,10 @@ class _AsyncRunner:
 
     def run(self, coro) -> Any:
         return asyncio.run_coroutine_threadsafe(coro, self._loop).result()
+
+
+def is_multilingual_voice(voice_id: str) -> bool:
+    return "multilingual" in voice_id.lower()
 
 
 def energy_to_prosody(energy: float, speed: float) -> tuple[str, str, str]:
@@ -224,8 +233,16 @@ class EdgeEngine(TTSEngine):
                 words.append((chunk["text"], start, end))
         return bytes(audio), words
 
+    def supports_native_speed(self, voice: VoiceSelection) -> bool:
+        # MultilingualNeural rejects non-default WebSocket prosody on Microsoft's free endpoint;
+        # let the pipeline apply clean local atempo instead.
+        return not is_multilingual_voice(voice.voice_id)
+
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
-        rate, pitch, volume = energy_to_prosody(voice.energy, voice.speed)
+        if is_multilingual_voice(voice.voice_id):
+            rate, pitch, volume = "+0%", "+0Hz", "+0%"
+        else:
+            rate, pitch, volume = energy_to_prosody(voice.energy, voice.speed)
         last_error: Exception | None = None
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
