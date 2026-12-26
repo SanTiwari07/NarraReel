@@ -3,7 +3,7 @@
   "info": {
     "title": "NarraReel",
     "description": "Script in, Reel out. Local API behind the NarraReel web app.",
-    "version": "2.1.0"
+    "version": "2.1.1"
   },
   "paths": {
     "/api/health": {
@@ -1747,6 +1747,11 @@
           "cps": {
             "type": "number",
             "title": "Cps"
+          },
+          "director_tags": {
+            "type": "integer",
+            "title": "Director Tags",
+            "default": 0
           }
         },
         "type": "object",
@@ -1814,7 +1819,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1829,7 +1833,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -1859,7 +1862,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1874,7 +1876,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -1889,7 +1890,6 @@
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -2632,7 +2632,7 @@
           "narrareel_version": {
             "type": "string",
             "title": "Narrareel Version",
-            "default": "2.1.0"
+            "default": "2.1.1"
           },
           "script": {
             "type": "string",
@@ -3003,6 +3003,20 @@
             "minimum": 0.0,
             "title": "Energy",
             "default": 0.5
+          },
+          "style": {
+            "type": "string",
+            "enum": [
+              "default",
+              "turbo"
+            ],
+            "title": "Style",
+            "default": "default"
+          },
+          "expressive": {
+            "type": "boolean",
+            "title": "Expressive",
+            "default": false
           }
         },
         "type": "object",
