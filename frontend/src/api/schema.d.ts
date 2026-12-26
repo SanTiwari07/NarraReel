@@ -670,6 +670,8 @@ export interface components {
             estimate: components["schemas"]["DurationEstimate"];
             /** Cps */
             cps: number;
+            /** Director Tags */
+            director_tags?: number;
         };
         /** BackgroundConfig */
         BackgroundConfig: {
@@ -1010,6 +1012,8 @@ export interface components {
             plan: components["schemas"]["DurationPlan"];
             /** Cps */
             cps: number;
+            /** Director Tags */
+            director_tags?: number;
         };
         /** ProjectConfig */
         ProjectConfig: {
@@ -1183,6 +1187,16 @@ export interface components {
              * @default 0.5
              */
             energy: number;
+            /**
+             * Style
+             * @default default
+             */
+            style?: "default" | "turbo";
+            /**
+             * Expressive
+             * @default false
+             */
+            expressive?: boolean;
         };
     };
     responses: never;

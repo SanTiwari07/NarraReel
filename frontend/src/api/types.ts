@@ -20,6 +20,8 @@ export interface PersonalModels {
   recommended: 'qwen' | 'chatterbox' | 'none'
   reason: string
   chatterbox: boolean
+  chatterbox_turbo?: boolean
+  chatterbox_turbo_cached?: boolean
   qwen: boolean
   setup: string | null
   transcript: { digest: string; text: string; draft: boolean } | null
