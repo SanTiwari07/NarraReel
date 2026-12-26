@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, customVoiceUrl } from '../api/client'
-import { Button, QualityBadge, Slider } from '../components/ui'
-import { personalEngine, modelName, deliveryName, deliveryPresets } from '../lib/delivery'
+import { Button, QualityBadge, Slider, Switch } from '../components/ui'
+import { personalEngine, modelName, deliveryName, deliveryPresets, type VoiceStyle } from '../lib/delivery'
 import { formatDuration, speedQuality } from '../lib/time'
 import { useCatalog } from '../state/catalog'
 import { useDraft } from '../state/project'
@@ -32,7 +32,7 @@ export function SoundStep() {
 }
 
 function VoiceStudio() {
-  const { voice, speed, energy, script, targetSeconds, patch } = useDraft()
+  const { voice, voiceStyle, expressive, speed, energy, script, targetSeconds, patch } = useDraft()
   const voices = useCatalog((s) => s.voices)
   const health = useCatalog((s) => s.health)
   const toast = useSession((s) => s.toast)
@@ -45,6 +45,7 @@ function VoiceStudio() {
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   const own = personalEngine(voice.engine)
+  const activeStyle: VoiceStyle = voice.engine === 'chatterbox' ? voiceStyle : 'default'
   const current = voices.find((v) => v.engine === voice.engine && v.id === voice.voice_id)
   const selected = (take: Take) => take.engine === voice.engine && take.energy === energy && take.speed === speed
   const ready = takes.some(selected)
@@ -103,9 +104,19 @@ function VoiceStudio() {
             ? 'Text goes to your configured speech server. NarraReel adjusts speed and energy after generation.'
             : voice.engine === 'qwen'
             ? 'Qwen follows your reference. Energy adjusts the audio filters after speech generation.'
+            : voice.engine === 'chatterbox' && activeStyle === 'turbo'
+            ? 'Chatterbox Turbo speaks [chuckle], [sigh], [gasp] and [laugh] tags natively in your voice at ~2× real-time speed.'
             : own
-            ? 'For everyday speech, try Low and Neutral at 1×. Energy also changes the audio processing.'
+            ? 'For everyday speech, try Low and Neutral at 1×. With Expressive on, [mood] tags steer each beat dynamically.'
             : 'The effect of energy varies by voice. Online voices send the preview text to the speech provider.'}</p>
+        </div>
+        <div className="studio__expressive">
+          <Switch
+            label="Expressive pacing & emotion cues"
+            checked={expressive}
+            onChange={(v) => patch({ expressive: v })}
+            hint="Applies [mood] / [pause] tags, natural beat pauses, and subtle room tone instead of flat digital silence."
+          />
         </div>
         <div className="sound-controls">
           <Slider label="Energy" value={energy} min={0} max={1} step={0.01}
