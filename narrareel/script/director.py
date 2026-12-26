@@ -153,3 +153,121 @@ def infer_mood(text: str, *, is_first: bool = False, is_last: bool = False) -> s
     if is_last:
         return "warm"
     return None
+
+
+# ------------------------------------------------------------------ engine profiles
+
+# (exaggeration, cfg_weight) pairs verified in local listening auditions.
+_CHATTERBOX_MOODS: dict[str, tuple[float, float]] = {
+    "curious": (0.55, 0.45),
+    "suspense": (0.26, 0.62),
+    "whisper": (0.22, 0.65),
+    "excited": (0.82, 0.28),
+    "warm": (0.46, 0.48),
+    "calm": (0.30, 0.55),
+    "dramatic": (0.72, 0.34),
+    "sad": (0.28, 0.58),
+    "neutral": (0.45, 0.50),
+}
+
+# Subtle tempo multipliers for expressive pacing (safe range for FFmpeg atempo).
+_MOOD_TEMPO: dict[str, float] = {
+    "curious": 1.00,
+    "suspense": 0.94,
+    "whisper": 0.92,
+    "excited": 1.05,
+    "warm": 0.98,
+    "calm": 0.96,
+    "dramatic": 0.97,
+    "sad": 0.93,
+    "neutral": 1.00,
+}
+
+# Edge standard Neural prosody deltas: (rate_pct, pitch_hz, volume_pct)
+_EDGE_MOOD_DELTAS: dict[str, tuple[int, int, int]] = {
+    "curious": (0, 2, 0),
+    "suspense": (-7, -4, -5),
+    "whisper": (-9, -5, -8),
+    "excited": (6, 5, 5),
+    "warm": (-2, 0, 0),
+    "calm": (-4, -2, -2),
+    "dramatic": (-2, 2, 3),
+    "sad": (-6, -4, -4),
+    "neutral": (0, 0, 0),
+}
+
+# Gentle mood-aware EQ filters (no aggressive compression so dynamics stay alive).
+_MOOD_EQ: dict[str, str] = {
+    "curious": "highpass=f=75,equalizer=f=3200:t=q:w=1.2:g=0.8",
+    "suspense": "highpass=f=70,equalizer=f=240:t=q:w=1.1:g=1.5,equalizer=f=4500:t=q:w=1.2:g=-1.2",
+    "whisper": "highpass=f=70,equalizer=f=220:t=q:w=1.1:g=1.8,equalizer=f=5000:t=q:w=1.2:g=-1.5",
+    "excited": "highpass=f=85,equalizer=f=3800:t=q:w=1.2:g=1.6",
+    "warm": "highpass=f=75,equalizer=f=260:t=q:w=1.1:g=1.0,equalizer=f=3500:t=q:w=1.2:g=0.6",
+    "calm": "highpass=f=75,equalizer=f=250:t=q:w=1.1:g=0.8,equalizer=f=4200:t=q:w=1.2:g=-0.6",
+    "dramatic": "highpass=f=75,equalizer=f=220:t=q:w=1.1:g=1.2,equalizer=f=3400:t=q:w=1.2:g=1.1",
+    "sad": "highpass=f=70,equalizer=f=230:t=q:w=1.1:g=1.2,equalizer=f=4200:t=q:w=1.2:g=-1.0",
+    "neutral": "highpass=f=75",
+}
+
+
+def chatterbox_params(mood: str | None, base_energy: float) -> tuple[float, float]:
+    """Blend mood target with user's base energy slider so both stay responsive."""
+    e = min(1.0, max(0.0, base_energy))
+    base_exag, base_cfg = 0.3 + 0.6 * e, 0.6 - 0.3 * e
+    if not mood or mood not in _CHATTERBOX_MOODS:
+        return base_exag, base_cfg
+    m_exag, m_cfg = _CHATTERBOX_MOODS[mood]
+    # 75% mood direction + 25% user slider bias around 0.5 neutral.
+    bias = (e - 0.5) * 0.25
+    exag = min(0.95, max(0.18, m_exag + bias))
+    cfg = min(0.75, max(0.22, m_cfg - bias * 0.5))
+    return round(exag, 3), round(cfg, 3)
+
+
+def mood_tempo(mood: str | None) -> float:
+    return _MOOD_TEMPO.get(mood or "", 1.0)
+
+
+def edge_mood_prosody(mood: str | None, base_energy: float, speed: float) -> tuple[str, str, str]:
+    e = min(1.0, max(0.0, base_energy))
+    rate_pct = round((speed - 1.0) * 100 + (-3 + 7 * e))
+    pitch_hz = round(-4 + 10 * e)
+    volume_pct = round(-5 + 10 * e)
+    if mood and mood in _EDGE_MOOD_DELTAS:
+        dr, dp, dv = _EDGE_MOOD_DELTAS[mood]
+        rate_pct = max(-40, min(80, rate_pct + dr))
+        pitch_hz = max(-15, min(15, pitch_hz + dp))
+        volume_pct = max(-20, min(20, volume_pct + dv))
+    return f"{rate_pct:+d}%", f"{pitch_hz:+d}Hz", f"{volume_pct:+d}%"
+
+
+def mood_eq_filter(mood: str | None) -> str | None:
+    if not mood:
+        return None
+    return _MOOD_EQ.get(mood)
+
+
+def expressive_pause_default(
+    text: str,
+    mood: str | None,
+    *,
+    ends_paragraph: bool = False,
+    explicit_pause: float | None = None,
+) -> float:
+    """Context-aware natural pause after a spoken unit."""
+    if explicit_pause is not None:
+        return min(MAX_PAUSE_SECONDS, max(MIN_PAUSE_SECONDS, explicit_pause))
+    if ends_paragraph:
+        return 0.78
+    s = text.strip()
+    if mood in ("suspense", "whisper"):
+        return 0.62
+    if "..." in s or "…" in s:
+        return 0.58
+    if s.endswith("?") or s.endswith('?"') or s.endswith("?”"):
+        return 0.48
+    if s.endswith("!") or s.endswith('!"') or s.endswith("!”"):
+        return 0.42
+    if mood == "dramatic":
+        return 0.50
+    return 0.34
