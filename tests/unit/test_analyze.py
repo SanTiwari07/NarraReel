@@ -111,6 +111,8 @@ def test_initials_and_titles_do_not_split():
     ("І. Франко читав.", "Він усміхнувся."),
     ('“А. С. Пушкин пришёл.”', "Он сел."),
     ('А. “Саша” Пушкин пришёл.', "Он сел."),
+    ("«А. С. Пушкин пришёл.»", "Он сел."),
+    ("А. «Саша» Пушкин пришёл.", "Он сел."),
 ])
 def test_cyrillic_initials_keep_sentence_text_and_token_spans(first, second):
     a = analyze_script(f"{first} {second}")
