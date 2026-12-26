@@ -211,6 +211,19 @@ def create_app(
         if engine in private_engines:
             raise HTTPException(403, "This voice engine is disabled in the public demo.")
 
+    def check_emotion_ref(emotion_ref: str | None) -> None:
+        """HTTP requests may only select 'auto' or a named reference, never arbitrary disk paths."""
+        if not emotion_ref:
+            return
+        from ..script import emotion_refs
+
+        low = emotion_ref.strip().lower()
+        allowed = {"auto", *emotion_refs.MOOD_TO_EMOTION_REF.keys(), *(r.emotion for r in emotion_refs.list_emotion_references())}
+        if low not in allowed:
+            raise ScriptError(
+                f"Unknown emotion reference '{emotion_ref}'. Choose 'auto' or one of the bundled references."
+            )
+
     @app.get("/api/engines", tags=["voices"])
     def engines() -> list[dict[str, Any]]:
         return [i.model_dump() for i in registry.available_engines(exclude=private_engines)]
@@ -349,6 +362,20 @@ def create_app(
     def custom_voices() -> list[voices_mod.VoiceProfile]:
         return voices_mod.list_profiles()
 
+    @app.get("/api/voices/emotion-references", tags=["voices"])
+    def emotion_references() -> list[dict[str, Any]]:
+        from ..script import emotion_refs
+
+        return [
+            {
+                "emotion": r.emotion,
+                "speaker": r.speaker,
+                "seconds": r.seconds,
+                "direction": r.direction,
+            }
+            for r in emotion_refs.list_emotion_references()
+        ]
+
     @app.get("/api/voices/custom/{voice_id}/models", tags=["voices"])
     def personal_models(voice_id: str, response: Response) -> dict[str, Any]:
         from ..engines import chatterbox, qwen
@@ -456,6 +483,7 @@ def create_app(
         from ..audio.process import encode_mp3, write_wav
 
         check_voice_engine(req.voice.engine)
+        check_emotion_ref(req.voice.emotion_ref)
         audio = preview_audio(req.text, req.voice, max_sentences=2)
         key = hashlib.sha1(np.ascontiguousarray(audio).tobytes()).hexdigest()[:12]
         folder = config.cache_dir() / "voice_previews"
@@ -585,6 +613,7 @@ def create_app(
     @app.post("/api/jobs", response_model=S.JobCreated, tags=["jobs"])
     def create_job(req: S.JobRequest) -> S.JobCreated:
         check_voice_engine(req.project.voice.engine)
+        check_emotion_ref(req.project.voice.emotion_ref)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         resolve_style(req.project.captions.preset, req.project.captions.overrides,
@@ -639,6 +668,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/rerender", response_model=S.JobCreated, tags=["jobs"])
     def rerender(job_id: str, req: S.JobRequest) -> S.JobCreated:
         check_voice_engine(req.project.voice.engine)
+        check_emotion_ref(req.project.voice.emotion_ref)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         return S.JobCreated(job_id=runner.submit_video(req.project, reuse_from=job_id).id)
