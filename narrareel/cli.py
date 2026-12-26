@@ -294,6 +294,8 @@ def speak(
     energy: Annotated[float, typer.Option(min=0.0, max=1.0, help="0 calm .. 1 hype")] = 0.5,
     voice_style: Annotated[str, typer.Option("--voice-style", help="default or turbo (Chatterbox)")] = "default",
     expressive: Annotated[bool, typer.Option("--expressive", help="Use per-beat emotion cues, dynamic pauses and room tone")] = False,
+    emotion_ref: Annotated[str | None, typer.Option("--emotion-ref", help="Emotion reference ('auto', emotion name like 'relief'/'discovery', or local WAV path)")] = None,
+    emotion_strength: Annotated[float, typer.Option("--emotion-strength", min=0.0, max=1.0, help="Prosody transfer blend 0..1 (preserves target voice identity)")] = 0.5,
     output: Annotated[Path | None, typer.Option("-o", "--output", help="Output folder")] = None,
     timing: Annotated[str, typer.Option(help="auto, estimated or aligned")] = "auto",
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Download models without asking")] = False,
@@ -313,7 +315,9 @@ def speak(
         raise ScriptError("--voice-style must be default or turbo.")
     text = read_script(script)
     selection = VoiceSelection.parse(
-        voice, speed=speed or 1.0, energy=energy, style=voice_style, expressive=expressive  # type: ignore[arg-type]
+        voice, speed=speed or 1.0, energy=energy, style=voice_style,  # type: ignore[arg-type]
+        expressive=expressive or bool(emotion_ref),
+        emotion_ref=emotion_ref, emotion_strength=emotion_strength,
     )
     target_s = parse_duration(target) if target else None
 
@@ -378,6 +382,8 @@ def make(
     energy: Annotated[float, typer.Option(min=0.0, max=1.0, help="0 calm .. 1 hype")] = 0.5,
     voice_style: Annotated[str, typer.Option("--voice-style", help="default or turbo (Chatterbox)")] = "default",
     expressive: Annotated[bool, typer.Option("--expressive", help="Use per-beat emotion cues, dynamic pauses and room tone")] = False,
+    emotion_ref: Annotated[str | None, typer.Option("--emotion-ref", help="Emotion reference ('auto', emotion name, or local WAV path)")] = None,
+    emotion_strength: Annotated[float, typer.Option("--emotion-strength", min=0.0, max=1.0, help="Prosody transfer blend 0..1 (preserves target voice identity)")] = 0.5,
     format: Annotated[str, typer.Option(help="reels, youtube, square, portrait, audio")] = "reels",
     style: Annotated[str, typer.Option(help="Caption preset (see `narrareel styles`)")] = "bold-pop",
     font: Annotated[str | None, typer.Option(help="Font id (see `narrareel fonts`)")] = None,
@@ -433,7 +439,9 @@ def make(
             script=read_script(script),
             duration=DurationConfig(target_seconds=parse_duration(target) if target else None),
             voice=VoiceSelection.parse(
-                voice, speed=speed or 1.0, energy=energy, style=voice_style, expressive=expressive  # type: ignore[arg-type]
+                voice, speed=speed or 1.0, energy=energy, style=voice_style,  # type: ignore[arg-type]
+                expressive=expressive or bool(emotion_ref),
+                emotion_ref=emotion_ref, emotion_strength=emotion_strength,
             ),
             format=format,
             captions=CaptionsConfig(preset=style, font=font, overrides=_parse_overrides(set_)),
@@ -633,6 +641,36 @@ def clone(
     if not ChatterboxEngine().status().available:
         typer.secho('To speak with it, install the cloning engine: pip install "narrareel[clone]"',
                     fg=typer.colors.YELLOW)  # fmt: skip
+
+
+@app.command()
+@friendly_errors
+def direct(
+    script: Annotated[str, typer.Argument(help="Script file ('-' reads stdin)")],
+    emotion_ref: Annotated[str | None, typer.Option("--emotion-ref", help="Reference mode ('auto', emotion name, or WAV path)")] = "auto",
+    json_out: Annotated[bool, typer.Option("--json", help="Machine-readable beat plan")] = False,
+):
+    """Show the phrase-by-phrase conversational direction plan (moods, pauses, reactions, emotion refs)."""
+    from .script import analyze_script, director
+
+    analysis = analyze_script(read_script(script))
+    beats = director.build_performance_plan(analysis, emotion_ref=emotion_ref)
+    if json_out:
+        _emit_json({"words": analysis.word_count, "director_tags": analysis.director_tags, "beats": beats})
+        return
+    for b in beats:
+        meta = [f"[{b['mood']}]", f"tempo {b['tempo']:.2f}x", f"gain {b['gain_db']:+.1f}dB"]
+        if b["emotion_reference"]:
+            meta.append(f"ref={b['emotion_reference']}")
+        if b["reactions"]:
+            meta.append(" ".join(b["reactions"]))
+        if b["emphasis"]:
+            meta.append("*" + ",".join(b["emphasis"]) + "*")
+        typer.echo(f"{b['beat']:2d}. {' · '.join(meta)}")
+        typer.echo(f"    {b['text']}")
+        if b["pause_after_s"] > 0:
+            turn = " (emotional turn)" if b["transition_after"] else ""
+            typer.echo(f"    -- pause {b['pause_after_s']:.2f}s{turn} --")
 
 
 # ------------------------------------------------------------------- clean
