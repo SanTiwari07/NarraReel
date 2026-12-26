@@ -119,3 +119,17 @@ narrareel speak script.txt --voice chatterbox:my-voice --energy 0.9 -o out/
 ```
 
 Listen to `out/voice.mp3`, then repeat with `--energy 0.2` and compare.
+
+## Expressive delivery, emotion tags and Chatterbox Turbo
+
+NarraReel supports caption-clean inline voice cues that guide pacing and emotion without ever appearing in subtitles or word counts:
+
+- **Mood cues:** `[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`, `[calm]`, `[dramatic]`, `[sad]`, `[neutral]`
+- **Human reaction cues (Chatterbox Turbo):** `[chuckle]`, `[sigh]`, `[gasp]`, `[laugh]`, `[cough]`, `[clear throat]`
+- **Timing cues:** `[pause]` or `[pause 0.5s]`
+
+In the Script step, click any tag in the cue bar to insert it at the cursor. In **Voice Studio**, toggle **Expressive pacing & emotion cues** (for per-beat emotion routing, dynamic beat pauses, and subtle room tone instead of dead digital silence) and switch between **Chatterbox** (per-beat intensity) and **Chatterbox Turbo** (fast generation with native reaction tags).
+
+```bash
+narrareel speak script.txt --voice chatterbox:my-voice --voice-style turbo --expressive -o out/
+```
