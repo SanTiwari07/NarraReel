@@ -54,6 +54,7 @@ class AnalyzeResponse(BaseModel):
     sentences: list[SentenceInfo]
     estimate: DurationEstimate
     cps: float
+    director_tags: int = 0
 
 
 class PlanRequest(BaseModel):
