@@ -104,6 +104,34 @@ def test_initials_and_titles_do_not_split():
     assert len(a.sentences) == 2
 
 
+@pytest.mark.parametrize("first,second", [
+    ("А. С. Пушкин родился в Москве.", "Он писал стихи."),
+    ("А. Пушкин родился в Москве.", "Он писал стихи."),
+    ("Ё. Иванов пришёл.", "Он сел."),
+    ("І. Франко читав.", "Він усміхнувся."),
+    ('“А. С. Пушкин пришёл.”', "Он сел."),
+    ('А. “Саша” Пушкин пришёл.', "Он сел."),
+])
+def test_cyrillic_initials_keep_sentence_text_and_token_spans(first, second):
+    a = analyze_script(f"{first} {second}")
+    assert [sentence.text for sentence in a.sentences] == [first, second]
+    for token in a.tokens:
+        assert a.text[token.start_char:token.end_char] == token.text
+    assert [unit.text for unit in synthesis_units(a)] == [first, second]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Он пришёл. Она ушла.", ["Он пришёл.", "Она ушла."]),
+    ("а. Пушкин пришёл.", ["а.", "Пушкин пришёл."]),
+    ("А. потом он ушёл.", ["А.", "потом он ушёл."]),
+    ("А.", ["А."]),
+    ("J. K. Rowling wrote it. Dr. Smith read it.",
+     ["J. K. Rowling wrote it.", "Dr. Smith read it."]),
+])
+def test_initials_rule_keeps_existing_sentence_boundaries(text, expected):
+    assert [sentence.text for sentence in analyze_script(text).sentences] == expected
+
+
 def test_ellipsis_inside_sentence():
     a = analyze_script("Well... maybe not. Okay.")
     assert [s.text for s in a.sentences] == ["Well... maybe not.", "Okay."]

@@ -85,6 +85,14 @@ def test_analyze_json(script_file):
     assert data["plan"]["options"]
 
 
+def test_analyze_json_keeps_cyrillic_initials_with_surname(tmp_path):
+    script = tmp_path / "initials.txt"
+    script.write_text("А. С. Пушкин родился в Москве. Он писал стихи.", encoding="utf-8")
+    res = runner.invoke(app, ["analyze", str(script), "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["sentences"] == 2
+
+
 def test_analyze_missing_file_is_friendly():
     res = runner.invoke(app, ["analyze", "nope.txt"])
     assert res.exit_code == 1
