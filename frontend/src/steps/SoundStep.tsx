@@ -9,7 +9,7 @@ import { useDraft } from '../state/project'
 import { useSession } from '../state/session'
 import { PersonalModel } from './PersonalModel'
 
-type Take = { engine: string; speed: number; energy: number; audio: Blob }
+type Take = { engine: string; style: VoiceStyle; expressive: boolean; speed: number; energy: number; audio: Blob }
 
 function TakePlayer({ take, label }: { take: Take; label: string }) {
   const player = useRef<HTMLAudioElement>(null)
@@ -47,15 +47,29 @@ function VoiceStudio() {
   const own = personalEngine(voice.engine)
   const activeStyle: VoiceStyle = voice.engine === 'chatterbox' ? voiceStyle : 'default'
   const current = voices.find((v) => v.engine === voice.engine && v.id === voice.voice_id)
-  const selected = (take: Take) => take.engine === voice.engine && take.energy === energy && take.speed === speed
+  const selected = (take: Take) =>
+    take.engine === voice.engine &&
+    take.style === activeStyle &&
+    take.expressive === expressive &&
+    take.energy === energy &&
+    take.speed === speed
   const ready = takes.some(selected)
   const preview = async () => {
     const controller = new AbortController()
     request.current = controller
     setBusy(true)
     try {
-      const audio = await api.voicePreview(script.trim(), { ...voice, speed, energy }, controller.signal)
-      if (!controller.signal.aborted) setTakes((previous) => [{ audio, speed, energy, engine: voice.engine }, ...previous.slice(0, 1)])
+      const audio = await api.voicePreview(
+        script.trim(),
+        { ...voice, speed, energy, style: activeStyle, expressive },
+        controller.signal,
+      )
+      if (!controller.signal.aborted) {
+        setTakes((previous) => [
+          { audio, speed, energy, engine: voice.engine, style: activeStyle, expressive },
+          ...previous.slice(0, 1),
+        ])
+      }
     } catch (e) {
       if (!controller.signal.aborted) toast('error', e instanceof Error ? e.message : 'Preview failed. Please try again.')
     } finally {
@@ -157,12 +171,23 @@ function VoiceStudio() {
         </div>
         <div className="studio__takes">
           {takes.map((take) => {
-            const label = (own ? modelName(take.engine) + ' · ' : '') + deliveryName(take.energy) + ' · ' + take.speed.toFixed(2) + '×'
-            return <div className="studio__take" key={take.engine + '/' + take.energy + '/' + take.speed}>
+            const label =
+              (own ? modelName(take.engine, take.style) + ' · ' : '') +
+              deliveryName(take.energy) +
+              (take.expressive ? ' · Expressive' : ' · Flat') +
+              ' · ' +
+              take.speed.toFixed(2) + '×'
+            return <div className="studio__take" key={[take.engine, take.style, take.expressive, take.energy, take.speed].join('/')}>
               <div className="studio__row">
                 <strong>{label}</strong>
                 {selected(take) ? <span className="studio__active">In use</span>
-                  : <button type="button" className="link-btn" onClick={() => patch({ voice: { ...voice, engine: take.engine }, energy: take.energy, speed: take.speed })}>Use settings</button>}
+                  : <button type="button" className="link-btn" onClick={() => patch({
+                      voice: { ...voice, engine: take.engine },
+                      voiceStyle: take.style,
+                      expressive: take.expressive,
+                      energy: take.energy,
+                      speed: take.speed,
+                    })}>Use settings</button>}
               </div>
               <TakePlayer take={take} label={label} />
             </div>
