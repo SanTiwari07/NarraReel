@@ -414,12 +414,21 @@ def _collect_warnings(a: ScriptAnalysis) -> list[ScriptWarning]:
 
 @dataclass(frozen=True)
 class SynthUnit:
-    """A piece of text sent to a TTS engine in one call (a sentence or part of a long one)."""
+    """A piece of text sent to a TTS engine in one call (a sentence, part of a long one, or a beat)."""
 
     sentence_idx: int
     token_start: int
     token_end: int  # exclusive
     text: str
+    mood: str | None = None
+    tts_text: str | None = None
+    pause_after: float | None = None
+    ends_paragraph: bool = False
+    sentence_indices: tuple[int, ...] = ()
+
+    @property
+    def all_sentences(self) -> tuple[int, ...]:
+        return self.sentence_indices or (self.sentence_idx,)
 
 
 _BREAK_ENDINGS = (";", ":", "—", ",", "–")
@@ -446,11 +455,69 @@ def _split_range(tokens: list[Token], lo: int, hi: int, limit: int) -> list[tupl
     return _split_range(tokens, lo, cut, limit) + _split_range(tokens, cut, hi, limit)
 
 
-def synthesis_units(analysis: ScriptAnalysis, limit: int = SPLIT_FOR_SYNTH_WORDS) -> list[SynthUnit]:
-    """Sentences, with those longer than ``limit`` words cut at the best punctuation near the middle."""
-    units: list[SynthUnit] = []
+def synthesis_units(
+    analysis: ScriptAnalysis,
+    limit: int = SPLIT_FOR_SYNTH_WORDS,
+    *,
+    expressive: bool = False,
+    group_words: int = 34,
+) -> list[SynthUnit]:
+    """Sentences (split if over ``limit`` words), or natural thought groups when ``expressive``."""
+    base: list[SynthUnit] = []
+    total_s = len(analysis.sentences)
     for s in analysis.sentences:
-        for lo, hi in _split_range(analysis.tokens, s.token_start, s.token_end, limit):
+        mood = s.mood
+        if expressive and mood is None:
+            mood = director.infer_mood(s.text, is_first=s.idx == 0, is_last=s.idx == total_s - 1)
+        ranges = _split_range(analysis.tokens, s.token_start, s.token_end, limit)
+        for i, (lo, hi) in enumerate(ranges):
             text = " ".join(t.text for t in analysis.tokens[lo:hi])
-            units.append(SynthUnit(s.idx, lo, hi, text))
-    return units
+            is_last_part = i == len(ranges) - 1
+            base.append(
+                SynthUnit(
+                    s.idx,
+                    lo,
+                    hi,
+                    text,
+                    mood=mood,
+                    tts_text=s.tts_text if len(ranges) == 1 else None,
+                    pause_after=s.pause_after if is_last_part else None,
+                    ends_paragraph=s.ends_paragraph if is_last_part else False,
+                    sentence_indices=(s.idx,),
+                )
+            )
+
+    if not expressive or len(base) <= 1:
+        return base
+
+    # Group consecutive short sentences that share the same mood and paragraph (no explicit pause).
+    grouped: list[SynthUnit] = []
+    for u in base:
+        if (
+            grouped
+            and not grouped[-1].ends_paragraph
+            and grouped[-1].pause_after is None
+            and grouped[-1].mood == u.mood
+            and u.sentence_idx != grouped[-1].sentence_idx
+            and len(grouped[-1].all_sentences) < 3
+            and (u.token_end - grouped[-1].token_start) <= group_words
+            and not grouped[-1].text.rstrip().endswith(("?", "!", "...", "…"))
+        ):
+            prev = grouped[-1]
+            prev_tts = prev.tts_text or prev.text
+            cur_tts = u.tts_text or u.text
+            merged_tts = f"{prev_tts} {cur_tts}" if (prev.tts_text or u.tts_text) else None
+            grouped[-1] = SynthUnit(
+                prev.sentence_idx,
+                prev.token_start,
+                u.token_end,
+                f"{prev.text} {u.text}",
+                mood=prev.mood,
+                tts_text=merged_tts,
+                pause_after=u.pause_after,
+                ends_paragraph=u.ends_paragraph,
+                sentence_indices=prev.all_sentences + u.all_sentences,
+            )
+        else:
+            grouped.append(u)
+    return grouped
