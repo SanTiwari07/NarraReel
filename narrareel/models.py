@@ -24,6 +24,9 @@ class Sentence(BaseModel):
     token_start: int
     token_end: int  # exclusive
     ends_paragraph: bool = False
+    mood: str | None = None
+    pause_after: float | None = None
+    tts_text: str | None = None
 
 
 class ScriptWarning(BaseModel):
@@ -41,6 +44,7 @@ class ScriptAnalysis(BaseModel):
     char_count: int
     paragraph_count: int
     warnings: list[ScriptWarning] = Field(default_factory=list)
+    director_tags: int = 0
 
 
 class VoiceInfo(BaseModel):
