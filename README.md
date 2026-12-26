@@ -312,7 +312,8 @@ narrareel preview script.txt --style karaoke -o frame.png
 narrareel voices --lang en                              # list <engine>:<voice> references
 narrareel speak script.txt --target 60s                 # narration, word timings and subtitles only
 narrareel clone me.wav --name "My voice" --i-have-consent
-narrareel make script.txt --voice chatterbox:my-voice --energy 0.8 -o reel.mp4
+narrareel make script.txt --voice chatterbox:my-voice --voice-style turbo --expressive -o reel.mp4
+narrareel speak script.txt --voice edge:en-US-AvaMultilingualNeural --expressive -o out/
 narrareel styles                                        # also: fonts, formats
 narrareel clean --dry-run --keep 3 --days 7               # preview cleanup candidates
 ```
@@ -415,7 +416,7 @@ For a captioned vertical video, run `python -m narrareel make script.txt --voice
 
 **Privacy.** Keep media, transcripts, consent records and diagnostic output out of commits and remote prompts. The default Edge voice uses an online service. Choose a local engine explicitly for private text. If an agent is cloud-backed, review what its terminal and file tools may send to its provider.
 
-**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. NarraReel 2.1 adds optional Qwen3-TTS 0.6B Base alongside Chatterbox, Edge and Kokoro. VoxCPM2 and MOSS Nano remain evaluation candidates.
+**Integration status.** This release supports CLI automation and the local web app. There is no bundled MCP server, registered Agent Skill or public `npx narrareel` installer. NarraReel 2.1.1 includes Chatterbox, Chatterbox Turbo, optional Qwen3-TTS 0.6B Base, Edge (with `MultilingualNeural` voices), Kokoro and Ollama speech.
 
 ### Local English narration with Qwen
 
@@ -452,8 +453,8 @@ Keep personal audio and transcripts private. Disclose synthetic narration. Qwen 
 
 ```mermaid
 flowchart LR
-    A["Script"] --> B["Analyse<br/>words, length, language"]
-    B --> C["Speak sentence by sentence<br/>Edge · Kokoro · Ollama · your voice"]
+    A["Script + voice cues"] --> B["Analyse<br/>words, cues, length, language"]
+    B --> C["Speak by beat or sentence<br/>Edge · Kokoro · Ollama · Qwen · Chatterbox / Turbo"]
     C --> D["Fit to target length<br/>pauses first, then speed"]
     D --> E["Word timings<br/>native, estimated or Whisper-aligned"]
     E --> F["Styled ASS captions"]
@@ -515,7 +516,9 @@ the current rules of the platform you post on.
 - [x] Edge (online), Kokoro (offline) and Ollama speech voices
 - [x] Word timing: native, estimated, or aligned with Whisper
 - [x] 11 caption presets, 20 fonts, 4 video formats plus audio-only, transparent export
-- [x] Voice Studio with reference playback, two-take comparison and delivery settings
+- [x] Voice Studio with reference playback, model comparison (Qwen, Chatterbox, Chatterbox Turbo), Expressive toggle and delivery settings
+- [x] Caption-clean inline emotion, reaction (`[chuckle]`, `[sigh]`, `[gasp]`, `[laugh]`), and `[pause]` cues with room-tone assembly
+- [x] Safe `narrareel clean --dry-run` preview and Unicode/Cyrillic initial sentence splitting
 - [x] Local web app and CLI with JSON output for automation
 - [x] Voice-cloning flow and engine (verified with a stand-in model in tests; [try it with your own recording](docs/voice-cloning.md) and tell us how it sounds)
 - [x] Hindi and Tamil fonts, plus script-based language hints for English, Hindi, Tamil and Russian
