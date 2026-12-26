@@ -18,7 +18,7 @@ export function Logo() {
         <rect x="6" y="21" width="8" height="4" rx="2" fill="var(--color-on-primary)" />
       </svg>
       <span className="brand__name">NarraReel</span>
-      <span className="brand__version">2.1</span>
+      <span className="brand__version">2.1.1</span>
     </span>
   )
 }
