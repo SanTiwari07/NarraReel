@@ -2,7 +2,7 @@
   <img src="docs/assets/narrareel-logo-800.png" alt="NarraReel logo" width="96">
 </p>
 
-<h1 align="center">NarraReel 2.1</h1>
+<h1 align="center">NarraReel 2.1.1</h1>
 
 <h3 align="center">Your script. Your voice. Captions people watch to the end.</h3>
 
@@ -82,24 +82,30 @@ your computer.</pre>
 ---
 
 <a id="voice-studio"></a>
-## What's new in NarraReel 2.1
+## What's new in NarraReel 2.1.1
 
-**Voice Studio** lets you compare two deliveries before rendering the whole video. Open **Voice → My own voice** or choose a ready-made voice, then select **Open voice studio**.
+**Emotional narration without paid APIs.** NarraReel 2.1.1 upgrades both personal cloned voices and ready-made AI voices from flat single-sentence reads to expressive, natural delivery — 100% free and local-first:
+
+- **Caption-clean inline voice cues:** Insert mood tags (`[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`), human reaction tags (`[chuckle]`, `[sigh]`, `[gasp]`, `[laugh]`), and exact timing beats (`[pause 0.5s]`) straight from the Script toolbar. Every cue steers voice delivery and is automatically stripped from captions, subtitles, and word counts.
+- **Chatterbox Turbo in Voice Studio:** Compare **Qwen3-TTS 0.6B**, **Chatterbox**, and **Chatterbox Turbo** side by side on your own voice. Turbo speaks `[chuckle]`, `[sigh]`, `[gasp]` and `[laugh]` natively at ~2× real-time speed using ~2.6 GB VRAM, while standard Chatterbox routes per-beat emotion intensity across multi-sentence thought groups.
+- **Expressive pacing & subtle room tone:** Enable **Expressive pacing & emotion cues** in Voice Studio for natural beat pauses, gentle per-beat mood EQ, and a soft `-56 dB` room-tone floor instead of abrupt digital silence cuts.
+- **Expressive Edge `MultilingualNeural` voices:** Promoted `AvaMultilingual`, `AndrewMultilingual`, `EmmaMultilingual`, and `BrianMultilingual` in the AI Voice picker with local FFmpeg speed/mood pacing so WebSocket prosody never drops.
+- **Safe cleanup preview & Russian initials:** Preview old jobs and stale cache entries with `narrareel clean --dry-run`, and keep Cyrillic initials (`А. С. Пушкин`, including guillemet quotes `«А. С. Пушкин»`) attached to surnames when splitting sentences.
+
+### Voice Studio workflow
+
+Open **Voice → My own voice** or choose a ready-made voice, then select **Open voice studio**.
 
 1. Play your original recording if you selected a personal profile.
-2. Start with **Low** at **1×** and generate a preview of the opening lines.
-3. Switch to **Neutral**, generate a second take and play them side by side. Choose **Use settings** on the take you prefer.
-4. Review the delivery on the export screen. With a fixed target, the final timing adjustment happens during export.
+2. Pick **Qwen3-TTS 0.6B**, **Chatterbox**, or **Chatterbox Turbo**, toggle **Expressive pacing & emotion cues**, and generate a preview of your opening lines.
+3. Change model, delivery preset, or expressive mode for a second take and play both side by side. Choose **Use settings** on the take you prefer.
+4. Review your choices on the export screen. With a fixed target, final timing adjustment happens during export.
 
-Low, Calm, Neutral, Normal and Hype are shortcuts for the energy control. You can also adjust energy continuously. The last two previews stay in the studio until you clear them or leave the step. The selected settings follow the project. Existing projects keep their saved values. The engine can still cache synthesized sentences locally.
-
-**New in 2.1** — [Qwen3-TTS 0.6B Base](#local-english-narration-with-qwen) joins Chatterbox in Voice Studio. To compare models, keep the script, speed and energy the same, then change only the model for your second take. Use **Reference transcript** to check the exact words in your recording. Leave it blank to use the recording alone.
-
-[Version 2.1.0 source](https://github.com/SanTiwari07/NarraReel/tree/release-2.1.0) · [Agent workflow](#ai-agents-and-automation) · [Voice setup](docs/voice-cloning.md)
+[Version 2.1.1 source](https://github.com/SanTiwari07/NarraReel/tree/release-2.1.1) · [Agent workflow](#ai-agents-and-automation) · [Voice setup](docs/voice-cloning.md)
 
 ## Screenshots
 
-These images show the earlier interface. In 2.1, open Voice Studio from the Voice step to compare takes.
+These images show the earlier interface. In 2.1.1, use the Script cue toolbar to add inline emotion tags and open Voice Studio to compare models and expressive takes.
 
 <p align="center">
   <img src="docs/assets/screenshot-home.png" alt="NarraReel start screen" width="720">
@@ -124,8 +130,8 @@ already wrote**. It does not generate your content for you.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>Compare voices and delivery</h3>
-      Choose your own recording or a ready-made voice. Check delivery against your original, then compare two settings on the same opening lines.
+      <h3>Expressive voices and delivery</h3>
+      Choose your own recording or an expressive AI voice. Add caption-clean <code>[mood]</code>, <code>[chuckle]</code>, and <code>[pause]</code> cues, then compare Qwen, Chatterbox, and Chatterbox Turbo side by side in Voice Studio.
     </td>
     <td width="50%" valign="top">
       <h3>Exact length, to the second</h3>
@@ -238,8 +244,8 @@ Released packages will include the built app already.
 
 | | Step | What you do |
 |:-:|---|---|
-| **1** | **Script** | Write, paste or drop a `.txt`/`.md`. You get a live word count, estimated length, and warnings for numbers, URLs and very long sentences. Pick a length (15 s to 10 min, or type `6m`). If the script doesn't fit, choose a fix: change the script (with the exact number of words to cut or add), speak faster or slower with adjusted pauses, or change the speed only. Each option tells you how natural it will sound. |
-| **2** | **Voice** | Ready-made voices with samples, or your own cloned voice. Open Voice Studio, compare two previews, and keep your preferred energy and speed. |
+| **1** | **Script** | Write, paste or drop a `.txt`/`.md`, or click **Try expressive demo**. Insert caption-clean `[mood]`, `[reaction]`, and `[pause]` cues straight from the toolbar while tracking live spoken word count, cue count, and estimated length. Pick a target length (15 s to 10 min, or type `6m`) with natural pause-first fitting. |
+| **2** | **Voice** | Ready-made voices (including Expressive `MultilingualNeural` options) or your own cloned voice. Open Voice Studio to switch between Qwen, Chatterbox, and Chatterbox Turbo, toggle Expressive pacing & emotion cues, and compare two takes side by side. |
 | **3** | **Captions** | Choose where you'll post it (Reels, YouTube, square, 4:5) and a caption style. Optionally change the font, colours, position and background (colour, picture, video loop or see-through). |
 | **4** | **Make video** | Check your choices and make it. You get MP4, or WebM / ProRes with transparency, plus the voiceover (MP3, WAV), subtitles (SRT, styled ASS), per-word timings (JSON) and a project file. Restyling later reuses the voiceover, so it's instant. |
 
