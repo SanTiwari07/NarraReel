@@ -395,3 +395,34 @@ def test_demo_mode_limits(tmp_path, monkeypatch):
     finally:
         registry.reset_instances()
         registry.ENGINES.pop("fake", None)
+
+
+def test_analyze_reports_director_tags_without_counting_as_words(client):
+    res = client.post(
+        "/api/analyze",
+        json={"text": "[curious] Wait... [chuckle] can you hear this? [pause 0.5s] [excited] Nice!"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["director_tags"] == 4
+    assert data["word_count"] == 6
+
+
+def test_custom_voice_models_endpoint_exposes_chatterbox_turbo_flags(client):
+    from narrareel import voices
+
+    folder = voices.profile_dir("test-turbo")
+    folder.mkdir(parents=True, exist_ok=True)
+    info = voices.VoiceProfile(
+        id="test-turbo",
+        name="Test Voice",
+        created_at="today",
+        consent=voices.Consent(accepted=True, at="today"),
+    )
+    (folder / "profile.json").write_text(info.model_dump_json(), encoding="utf-8")
+    (folder / "reference.wav").write_bytes(b"sample bytes for hash only")
+    res = client.get("/api/voices/custom/test-turbo/models")
+    assert res.status_code == 200
+    body = res.json()
+    assert isinstance(body["chatterbox_turbo"], bool)
+    assert isinstance(body["chatterbox_turbo_cached"], bool)
