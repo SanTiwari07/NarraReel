@@ -245,6 +245,26 @@ describe('voice and caption choices', () => {
     expect(useDraft.getState().captions).toMatchObject({ font: 'suggestion', preset: 'comic' })
     expect(screen.queryByText(/This font may miss/)).not.toBeInTheDocument()
   })
+
+  it('inserts emotion tags from the Script toolbar and shows live cue count', async () => {
+    mockApi({ '/api/analyze': { ...analysis, director_tags: 2 } })
+    render(<MemoryRouter initialEntries={['/script']}><App /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: '[excited]' }))
+    const box = screen.getByLabelText('Script') as HTMLTextAreaElement
+    expect(box.value).toContain('[excited]')
+    await waitFor(() => expect(screen.getByText(/2 voice cues \(hidden from captions\)/)).toBeInTheDocument(), { timeout: 3000 })
+  })
+
+  it('loads the expressive demo script and tags Multilingual voices as Expressive', async () => {
+    const multi = { engine: 'edge', id: 'en-US-AvaMultilingualNeural', name: 'AvaMultilingual', ref: 'edge:en-US-AvaMultilingualNeural', language: 'en-US', gender: 'female' }
+    mockApi({ '/api/voices': [multi] })
+    render(<MemoryRouter initialEntries={['/script']}><App /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Try expressive demo' }))
+    expect((screen.getByLabelText('Script') as HTMLTextAreaElement).value).toContain('[curious]')
+    fireEvent.click(screen.getByRole('link', { name: 'Voice' }))
+    fireEvent.click(await screen.findByRole('button', { name: /An AI voice/i }))
+    expect(await screen.findByText('Expressive')).toBeInTheDocument()
+  })
 })
 
 describe('screenFor', () => {

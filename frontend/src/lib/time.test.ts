@@ -29,4 +29,8 @@ describe('slugFirstWords', () => {
     expect(slugFirstWords('???')).toBe('video')
     expect(slugFirstWords('नमस्ते दुनिया')).toContain('दुनिया')
   })
+
+  it('ignores voice director cues when building file slugs', () => {
+    expect(slugFirstWords('[curious] Wait... [chuckle] have you noticed?')).toBe('wait-have-you')
+  })
 })

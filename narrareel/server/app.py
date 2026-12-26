@@ -351,7 +351,7 @@ def create_app(
 
     @app.get("/api/voices/custom/{voice_id}/models", tags=["voices"])
     def personal_models(voice_id: str, response: Response) -> dict[str, Any]:
-        from ..engines import qwen
+        from ..engines import chatterbox, qwen
 
         profile = voices_mod.get_profile(voice_id)
         if not profile.consent.accepted:
@@ -365,7 +365,9 @@ def create_app(
         pick, reason = qwen.recommendation(profile.language, ready, legacy,
                                           loaded=isinstance(engine, qwen.QwenEngine) and engine.loaded)
         return dict(hardware=qwen.resources(), recommended=pick, reason=reason,
-                    chatterbox=legacy, qwen=ready, setup=status.reason if english else None,
+                    chatterbox=legacy, chatterbox_turbo=legacy and english,
+                    chatterbox_turbo_cached=chatterbox.turbo_cached(),
+                    qwen=ready, setup=status.reason if english else None,
                     transcript=qwen.conditioning(voice_id) if english else None)
 
     @app.put("/api/voices/custom/{voice_id}/transcript", tags=["voices"])
@@ -428,6 +430,7 @@ def create_app(
             word_count=a.word_count, char_count=a.char_count, sentence_count=len(a.sentences),
             paragraph_count=a.paragraph_count, language_hint=a.language_hint,
             warnings=a.warnings, sentences=sentences, estimate=est, cps=cps,
+            director_tags=a.director_tags,
         )  # fmt: skip
 
     @app.post("/api/plan", response_model=S.PlanResponse, tags=["script"])

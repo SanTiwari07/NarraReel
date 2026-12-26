@@ -10,6 +10,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from ..models import ScriptAnalysis, ScriptWarning, Sentence, Token
+from . import director
 
 TERMINATORS = ".!?…।॥"
 _TERM_RUN = re.compile(r"[.!?…।॥]+[\"'”’)\]]*(?=\s|$)")
@@ -96,22 +97,35 @@ def detect_language(text: str) -> str:
     return language if counts[language] else "unknown"
 
 
-def _strip_emphasis(text: str) -> tuple[str, list[tuple[int, int]]]:
-    """Remove ``*word*`` markers; return clean text and emphasis spans in clean coordinates."""
+def _strip_emphasis(text: str) -> tuple[str, list[tuple[int, int]], list[int]]:
+    """Remove ``*word*`` markers; return clean text, emphasis spans and removed char indices."""
     spans: list[tuple[int, int]] = []
+    removed: list[int] = []
     out: list[str] = []
     last = 0
     length = 0
     for m in _EMPHASIS.finditer(text):
         out.append(text[last : m.start()])
         length += m.start() - last
+        removed.append(m.start())
         inner = m.group(1)
         spans.append((length, length + len(inner)))
         out.append(inner)
         length += len(inner)
+        removed.append(m.end() - 1)
         last = m.end()
     out.append(text[last:])
-    return "".join(out), spans
+    return "".join(out), spans, removed
+
+
+def _shift_cues(cues: list[director.DirectorCue], removed: list[int]) -> list[director.DirectorCue]:
+    if not cues or not removed:
+        return cues
+    shifted: list[director.DirectorCue] = []
+    for c in cues:
+        delta = sum(1 for r in removed if r < c.pos)
+        shifted.append(director.DirectorCue(max(0, c.pos - delta), c.kind, c.value))
+    return shifted
 
 
 # --------------------------------------------------------- sentence splitting
@@ -223,14 +237,43 @@ def spoken_char_count(tokens: list[Token]) -> int:
 def analyze_script(raw: str) -> ScriptAnalysis:
     """Analyse a script. An empty script yields an empty analysis (callers decide how to react)."""
     text = normalize_text(raw)
-    text, emphasis_spans = _strip_emphasis(text)
+    text, cues = director.strip_director_tags(text)
+    text, emphasis_spans, removed_stars = _strip_emphasis(text)
+    cues = _shift_cues(cues, removed_stars)
 
     segs = _merge_fragments(text, _segments(text))
     tokens: list[Token] = []
     sentences: list[Sentence] = []
     warnings: list[ScriptWarning] = []
 
+    active_mood: str | None = None
+    last_para: int | None = None
+    cue_idx = 0
+
     for seg in segs:
+        if last_para is not None and seg.para != last_para:
+            active_mood = None  # reset mood cleanly at paragraph boundaries
+        last_para = seg.para
+        # Advance mood cues up to the start of this segment (or right inside its opening).
+        while cue_idx < len(cues) and cues[cue_idx].pos <= seg.start:
+            if cues[cue_idx].kind == "mood":
+                active_mood = None if cues[cue_idx].value == "neutral" else cues[cue_idx].value
+            cue_idx += 1
+        # Check if a mood cue sits inside this segment (prefer the first mood cue in the segment).
+        seg_mood = active_mood
+        pause_after: float | None = None
+        for c in cues:
+            if seg.start < c.pos <= seg.end:
+                if c.kind == "mood":
+                    active_mood = None if c.value == "neutral" else c.value
+                    seg_mood = active_mood
+                elif c.kind == "pause":
+                    pause_after = float(c.value)
+        # Also attach a pause cue placed right after this segment's end before the next segment.
+        for c in cues:
+            if c.kind == "pause" and seg.end <= c.pos <= seg.end + 2:
+                pause_after = float(c.value)
+
         sidx = len(sentences)
         t_start = len(tokens)
         pending_prefix = ""
@@ -261,13 +304,23 @@ def analyze_script(raw: str) -> ScriptAnalysis:
             )
         if len(tokens) == t_start:
             continue  # nothing speakable in this segment (e.g. only "...")
+        raw_seg = text[seg.start : seg.end]
+        clean_seg = raw_seg.replace("\n", " ").strip()
+        # Include a reaction placed immediately after trailing space at line/script end.
+        react_end = seg.end + 1 if seg.end < len(text) and text[seg.end] == " " else seg.end
+        tts_text = director.inject_reactions(raw_seg, seg.start, react_end, cues)
+        if tts_text:
+            tts_text = tts_text.replace("\n", " ").strip()
         sentences.append(
             Sentence(
                 idx=sidx,
-                text=text[seg.start : seg.end].replace("\n", " ").strip(),
+                text=clean_seg,
                 paragraph_idx=seg.para,
                 token_start=t_start,
                 token_end=len(tokens),
+                mood=seg_mood,
+                pause_after=pause_after,
+                tts_text=tts_text,
             )
         )
         # keep paragraph indices dense and mark paragraph ends
@@ -290,6 +343,7 @@ def analyze_script(raw: str) -> ScriptAnalysis:
         char_count=char_count,
         paragraph_count=len(para_ids),
         warnings=warnings,
+        director_tags=len(cues),
     )
     analysis.warnings.extend(_collect_warnings(analysis))
     return analysis
@@ -366,12 +420,21 @@ def _collect_warnings(a: ScriptAnalysis) -> list[ScriptWarning]:
 
 @dataclass(frozen=True)
 class SynthUnit:
-    """A piece of text sent to a TTS engine in one call (a sentence or part of a long one)."""
+    """A piece of text sent to a TTS engine in one call (a sentence, part of a long one, or a beat)."""
 
     sentence_idx: int
     token_start: int
     token_end: int  # exclusive
     text: str
+    mood: str | None = None
+    tts_text: str | None = None
+    pause_after: float | None = None
+    ends_paragraph: bool = False
+    sentence_indices: tuple[int, ...] = ()
+
+    @property
+    def all_sentences(self) -> tuple[int, ...]:
+        return self.sentence_indices or (self.sentence_idx,)
 
 
 _BREAK_ENDINGS = (";", ":", "—", ",", "–")
@@ -398,11 +461,69 @@ def _split_range(tokens: list[Token], lo: int, hi: int, limit: int) -> list[tupl
     return _split_range(tokens, lo, cut, limit) + _split_range(tokens, cut, hi, limit)
 
 
-def synthesis_units(analysis: ScriptAnalysis, limit: int = SPLIT_FOR_SYNTH_WORDS) -> list[SynthUnit]:
-    """Sentences, with those longer than ``limit`` words cut at the best punctuation near the middle."""
-    units: list[SynthUnit] = []
+def synthesis_units(
+    analysis: ScriptAnalysis,
+    limit: int = SPLIT_FOR_SYNTH_WORDS,
+    *,
+    expressive: bool = False,
+    group_words: int = 34,
+) -> list[SynthUnit]:
+    """Sentences (split if over ``limit`` words), or natural thought groups when ``expressive``."""
+    base: list[SynthUnit] = []
+    total_s = len(analysis.sentences)
     for s in analysis.sentences:
-        for lo, hi in _split_range(analysis.tokens, s.token_start, s.token_end, limit):
+        mood = s.mood
+        if expressive and mood is None:
+            mood = director.infer_mood(s.text, is_first=s.idx == 0, is_last=s.idx == total_s - 1)
+        ranges = _split_range(analysis.tokens, s.token_start, s.token_end, limit)
+        for i, (lo, hi) in enumerate(ranges):
             text = " ".join(t.text for t in analysis.tokens[lo:hi])
-            units.append(SynthUnit(s.idx, lo, hi, text))
-    return units
+            is_last_part = i == len(ranges) - 1
+            base.append(
+                SynthUnit(
+                    s.idx,
+                    lo,
+                    hi,
+                    text,
+                    mood=mood,
+                    tts_text=s.tts_text if len(ranges) == 1 else None,
+                    pause_after=s.pause_after if is_last_part else None,
+                    ends_paragraph=s.ends_paragraph if is_last_part else False,
+                    sentence_indices=(s.idx,),
+                )
+            )
+
+    if not expressive or len(base) <= 1:
+        return base
+
+    # Group consecutive short sentences that share the same mood and paragraph (no explicit pause).
+    grouped: list[SynthUnit] = []
+    for u in base:
+        if (
+            grouped
+            and not grouped[-1].ends_paragraph
+            and grouped[-1].pause_after is None
+            and grouped[-1].mood == u.mood
+            and u.sentence_idx != grouped[-1].sentence_idx
+            and len(grouped[-1].all_sentences) < 3
+            and (u.token_end - grouped[-1].token_start) <= group_words
+            and not grouped[-1].text.rstrip().endswith(("?", "!", "...", "…"))
+        ):
+            prev = grouped[-1]
+            prev_tts = prev.tts_text or prev.text
+            cur_tts = u.tts_text or u.text
+            merged_tts = f"{prev_tts} {cur_tts}" if (prev.tts_text or u.tts_text) else None
+            grouped[-1] = SynthUnit(
+                prev.sentence_idx,
+                prev.token_start,
+                u.token_end,
+                f"{prev.text} {u.text}",
+                mood=prev.mood,
+                tts_text=merged_tts,
+                pause_after=u.pause_after,
+                ends_paragraph=u.ends_paragraph,
+                sentence_indices=prev.all_sentences + u.all_sentences,
+            )
+        else:
+            grouped.append(u)
+    return grouped

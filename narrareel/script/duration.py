@@ -16,6 +16,7 @@ from ..models import (
     Quality,
     ScriptAnalysis,
 )
+from . import director
 
 # Characters (letters, digits and combining marks) per second at 1.0x. English and Hindi are
 # estimates; Tamil (11.8) was measured over two ta-IN Edge voices (11.9 and 11.6 cps).
@@ -341,33 +342,50 @@ def _delivery_option(
 INTRA_PAUSE = 0.10  # between the parts of one long sentence that was split for synthesis
 
 
-def pause_layout(analysis: ScriptAnalysis, units, scale: float) -> tuple[float, list[float], float]:
+def pause_layout(
+    analysis: ScriptAnalysis, units, scale: float, *, expressive: bool = False
+) -> tuple[float, list[float], float]:
     """(lead, pauses after each synthesis unit except the last, tail) at a pause scale."""
     pauses: list[float] = []
     for a, b in zip(units, units[1:], strict=False):
         if a.sentence_idx == b.sentence_idx:
             pauses.append(INTRA_PAUSE)
+        elif expressive or getattr(a, "pause_after", None) is not None:
+            last_sidx = a.all_sentences[-1] if hasattr(a, "all_sentences") else a.sentence_idx
+            ends_para = analysis.sentences[last_sidx].ends_paragraph
+            base = director.expressive_pause_default(
+                a.text,
+                getattr(a, "mood", None),
+                ends_paragraph=ends_para,
+                explicit_pause=getattr(a, "pause_after", None),
+            )
+            lo = min(0.15, base * 0.5)
+            hi = max(1.80, base * 2.2)
+            pauses.append(min(hi, max(lo, base * scale)))
         else:
-            kind = PARAGRAPH_PAUSE if analysis.sentences[a.sentence_idx].ends_paragraph else SENTENCE_PAUSE
+            last_sidx = a.all_sentences[-1] if hasattr(a, "all_sentences") else a.sentence_idx
+            kind = PARAGRAPH_PAUSE if analysis.sentences[last_sidx].ends_paragraph else SENTENCE_PAUSE
             pauses.append(kind.at(scale))
     return LEAD_PAUSE.at(scale), pauses, TAIL_PAUSE.at(scale)
 
 
-def layout_total(analysis: ScriptAnalysis, units, scale: float) -> float:
-    lead, pauses, tail = pause_layout(analysis, units, scale)
+def layout_total(analysis: ScriptAnalysis, units, scale: float, *, expressive: bool = False) -> float:
+    lead, pauses, tail = pause_layout(analysis, units, scale, expressive=expressive)
     return lead + sum(pauses) + tail
 
 
-def solve_pause_scale(analysis: ScriptAnalysis, units, wanted_total: float) -> float:
+def solve_pause_scale(
+    analysis: ScriptAnalysis, units, wanted_total: float, *, expressive: bool = False
+) -> float:
     """Scale whose pause layout adds up to ``wanted_total`` seconds (clamped to the valid range)."""
     lo, hi = SCALE_MIN, SCALE_MAX
-    if wanted_total <= layout_total(analysis, units, lo):
+    if wanted_total <= layout_total(analysis, units, lo, expressive=expressive):
         return lo
-    if wanted_total >= layout_total(analysis, units, hi):
+    if wanted_total >= layout_total(analysis, units, hi, expressive=expressive):
         return hi
     for _ in range(60):
         mid = (lo + hi) / 2
-        if layout_total(analysis, units, mid) < wanted_total:
+        if layout_total(analysis, units, mid, expressive=expressive) < wanted_total:
             lo = mid
         else:
             hi = mid

@@ -107,6 +107,7 @@ function VoiceTile({
           {voiceMeta(voice, showLanguage)}
           {voice.engine === 'ollama' && <span className="vtile__tag">Ollama</span>}
           {voice.offline && <span className="vtile__tag">Works offline</span>}
+          {/Multilingual$/.test(voice.name) && <span className="vtile__tag vtile__tag--expressive">Expressive</span>}
           {/Multilingual$/.test(voice.name) && <span className="vtile__tag">Speaks many languages</span>}
         </span>
       </button>

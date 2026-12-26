@@ -24,6 +24,9 @@ class Sentence(BaseModel):
     token_start: int
     token_end: int  # exclusive
     ends_paragraph: bool = False
+    mood: str | None = None
+    pause_after: float | None = None
+    tts_text: str | None = None
 
 
 class ScriptWarning(BaseModel):
@@ -41,6 +44,7 @@ class ScriptAnalysis(BaseModel):
     char_count: int
     paragraph_count: int
     warnings: list[ScriptWarning] = Field(default_factory=list)
+    director_tags: int = 0
 
 
 class VoiceInfo(BaseModel):
@@ -64,9 +68,19 @@ class VoiceSelection(BaseModel):
     voice_id: str
     speed: float = Field(1.0, ge=0.5, le=2.0)
     energy: float = Field(0.5, ge=0.0, le=1.0)
+    style: Literal["default", "turbo"] = "default"
+    expressive: bool = False
 
     @classmethod
-    def parse(cls, ref: str, speed: float = 1.0, energy: float = 0.5) -> VoiceSelection:
+    def parse(
+        cls,
+        ref: str,
+        speed: float = 1.0,
+        energy: float = 0.5,
+        *,
+        style: Literal["default", "turbo"] = "default",
+        expressive: bool = False,
+    ) -> VoiceSelection:
         """``edge:en-US-JennyNeural`` -> VoiceSelection."""
         from .errors import ScriptError
 
@@ -77,7 +91,10 @@ class VoiceSelection(BaseModel):
         engine, voice_id = ref.split(":", 1)
         if not engine or not voice_id:
             raise ScriptError(f"Voice '{ref}' must look like <engine>:<voice>.")
-        return cls(engine=engine, voice_id=voice_id, speed=speed, energy=energy)
+        return cls(
+            engine=engine, voice_id=voice_id, speed=speed, energy=energy,
+            style=style, expressive=expressive,
+        )
 
     @property
     def ref(self) -> str:

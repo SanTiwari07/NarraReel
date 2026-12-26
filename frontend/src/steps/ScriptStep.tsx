@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { EXPRESSIVE_DEMO_SCRIPT, MOOD_CUES, REACTION_CUES } from '../lib/delivery'
 import { formatDuration } from '../lib/time'
 import { SCRIPT_GUIDES } from '../lib/scripts'
 import { useDraft } from '../state/project'
@@ -41,19 +42,68 @@ export function ScriptStep() {
     patch({ script: (await file.text()).replace(/^﻿/, '') })
   }
 
+  const insertCue = (tag: string) => {
+    const el = boxRef.current
+    const start = el ? el.selectionStart : script.length
+    const end = el ? el.selectionEnd : script.length
+    const before = script.slice(0, start)
+    const after = script.slice(end)
+    const lead = before.length > 0 && !/[\s\n]$/.test(before) ? ' ' : ''
+    const trail = after.length === 0 || !/^[\s\n]/.test(after) ? ' ' : ''
+    const next = `${before}${lead}${tag}${trail}${after}`
+    patch({ script: next })
+    const cursor = start + lead.length + tag.length + trail.length
+    requestAnimationFrame(() => {
+      if (!boxRef.current) return
+      boxRef.current.focus()
+      boxRef.current.setSelectionRange(cursor, cursor)
+    })
+  }
+
   const longest = a ? Math.max(...a.sentences.map((s) => s.seconds), 1) : 1
+  const cueCount = a?.director_tags ?? 0
 
   return (
     <div className="step">
       <header className="step-head">
         <h1 className="display">What should your video say?</h1>
         <p className="lede">
-          Type or paste the words to be spoken. Start a new line for each new idea. To make a word stand out in the
-          captions, put *stars* around it.
+          Type or paste the words to be spoken. Insert voice tags like <code>[excited]</code> or <code>[chuckle]</code>{' '}
+          to shape delivery without showing them in captions, or put <code>*stars*</code> around words to highlight.
         </p>
       </header>
 
       <div className={`script-box ${dragging ? 'script-box--drag' : ''}`}>
+        <div className="script-bar" role="toolbar" aria-label="Voice emotion and reaction cues">
+          <div className="script-bar__group">
+            <span className="script-bar__label">Mood</span>
+            {MOOD_CUES.map((c) => (
+              <button
+                key={c.tag}
+                type="button"
+                className="script-tag"
+                title={c.hint}
+                onClick={() => insertCue(c.tag)}
+              >
+                {c.tag}
+              </button>
+            ))}
+          </div>
+          <div className="script-bar__group">
+            <span className="script-bar__label">Reactions</span>
+            {REACTION_CUES.map((c) => (
+              <button
+                key={c.tag}
+                type="button"
+                className="script-tag"
+                title={c.hint}
+                onClick={() => insertCue(c.tag)}
+              >
+                {c.tag}
+              </button>
+            ))}
+          </div>
+        </div>
         <label htmlFor="script" className="sr-only">
           Script
         </label>
@@ -63,7 +113,7 @@ export function ScriptStep() {
           className="script-input"
           value={script}
           spellCheck
-          placeholder={'Wake up early.\nGrind hard.\nSuccess is waiting for you at the end of the road.'}
+          placeholder={'[curious] Wait... have you noticed why most AI videos sound flat?\n[excited] Add real emotion and pacing right here!'}
           onChange={(e) => patch({ script: e.target.value })}
           onDragOver={(e) => {
             e.preventDefault()
@@ -83,6 +133,12 @@ export function ScriptStep() {
               <>
                 <strong>{plural(a.word_count, 'word')}</strong> in {plural(a.sentence_count, 'sentence')}. About{' '}
                 <strong>{formatDuration(a.estimate.total_seconds)}</strong> to read aloud.
+                {cueCount > 0 && (
+                  <span className="script-cues">
+                    {' · '}
+                    {plural(cueCount, 'voice cue')} (hidden from captions)
+                  </span>
+                )}
               </>
             ) : (
               <>Nothing here yet. Type, paste, or drop in a text file.</>
@@ -99,9 +155,16 @@ export function ScriptStep() {
               e.target.value = ''
             }}
           />
-          <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-            Open a text file
-          </Button>
+          <div className="script-box__actions">
+            {!script.trim() && (
+              <Button variant="text" onClick={() => patch({ script: EXPRESSIVE_DEMO_SCRIPT })}>
+                Try expressive demo
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => fileRef.current?.click()}>
+              Open a text file
+            </Button>
+          </div>
         </div>
       </div>
 

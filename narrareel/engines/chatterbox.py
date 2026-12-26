@@ -20,12 +20,14 @@ import os
 import sys
 import threading
 import types
+from pathlib import Path
 
 import numpy as np
 
 from .. import config, model_store
 from ..errors import EngineError, EngineUnavailable
 from ..models import EngineCapabilities, EngineStatus, VoiceInfo, VoiceSelection
+from ..script import director
 from ..voices import get_profile, list_profiles, reference_path
 from . import personal
 from .base import ProgressFn, SentenceAudio, TTSEngine
@@ -57,13 +59,44 @@ def pick_device(requested: str = "auto") -> str:
     return "cpu"
 
 
-def pick_model(device: str, language: str = "en") -> str:
+def pick_model(device: str, language: str = "en", style: str = "default") -> str:
     env = os.environ.get("NARRAREEL_CLONE_MODEL", "").lower()
     if env in MODELS:
         return env
     if not language.lower().startswith("en"):
         return "multilingual"
+    if style == "turbo":
+        return "turbo"
     return "original" if device in ("cuda", "mps") else "turbo"
+
+
+_TURBO_REQUIRED = ("t3_turbo_v1.safetensors", "s3gen_meanflow.safetensors", "ve.safetensors")
+
+
+def find_local_turbo_dir() -> Path | None:
+    """Locate a complete local Chatterbox Turbo snapshot, if present on disk."""
+    candidates: list[Path] = []
+    if env := os.environ.get("NARRAREEL_TURBO_DIR"):
+        candidates.append(Path(env).expanduser())
+    candidates.append(config.models_dir() / "chatterbox-turbo")
+    candidates.append(Path(r"D:\Models\narrareel-exp\chatterbox-turbo"))
+    hf_snaps = config.data_dir() / "huggingface" / "models--ResembleAI--chatterbox-turbo" / "snapshots"
+    if hf_snaps.is_dir():
+        candidates.extend(sorted(hf_snaps.iterdir(), reverse=True))
+    for folder in candidates:
+        if folder.is_dir() and all((folder / f).is_file() for f in _TURBO_REQUIRED):
+            return folder
+    return None
+
+
+def turbo_available() -> bool:
+    """True when Chatterbox is installed and English Turbo can run (local weights or downloadable)."""
+    return importlib.util.find_spec("chatterbox") is not None
+
+
+def turbo_cached() -> bool:
+    """True when Chatterbox Turbo weights are already present locally on disk."""
+    return find_local_turbo_dir() is not None
 
 
 class WatermarkerMissing(Exception):
@@ -175,7 +208,12 @@ class ChatterboxEngine(TTSEngine):
             try:
                 module = importlib.import_module(module_name)
                 _check_watermarker()
-                model = getattr(module, class_name).from_pretrained(device=device)
+                cls = getattr(module, class_name)
+                local_turbo = find_local_turbo_dir() if kind == "turbo" else None
+                if local_turbo is not None and hasattr(cls, "from_local"):
+                    model = cls.from_local(local_turbo, device)
+                else:
+                    model = cls.from_pretrained(device=device)
             except ImportError as exc:
                 raise EngineUnavailable(INSTALL_HINT) from exc
             except WatermarkerMissing as exc:
@@ -212,26 +250,39 @@ class ChatterboxEngine(TTSEngine):
         # The same name can be re-recorded, and the model variant changes the sound: both must miss the cache.
         ref = reference_path(voice.voice_id)
         digest = hashlib.sha256(ref.read_bytes()).hexdigest()[:16] if ref.is_file() else "missing"
-        kind = pick_model(self._device_name(), get_profile(voice.voice_id).language)
+        kind = pick_model(self._device_name(), get_profile(voice.voice_id).language, voice.style)
         return f"{voice.voice_id}:{kind}:{digest}"
 
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
         with personal.activate(self.release):
             return self._speak(text, voice)
 
-    def _speak(self, text: str, voice: VoiceSelection) -> SentenceAudio:
+    def synthesize_unit(self, unit, voice: VoiceSelection, *, beat_idx: int = 0) -> SentenceAudio:
+        with personal.activate(self.release):
+            profile = get_profile(voice.voice_id)
+            kind = pick_model(self._device_name(), profile.language, voice.style)
+            spoken = (unit.tts_text or unit.text) if kind == "turbo" else unit.text
+            return self._speak(spoken, voice, mood=unit.mood, beat_idx=beat_idx)
+
+    def _speak(
+        self, text: str, voice: VoiceSelection, *, mood: str | None = None, beat_idx: int = 0
+    ) -> SentenceAudio:
         profile = get_profile(voice.voice_id)
         ref = reference_path(voice.voice_id)
         if not ref.is_file():
             raise EngineError(f"The recording for '{profile.name}' is missing. Clone the voice again.")
-        kind = pick_model(self._device_name(), profile.language)
+        kind = pick_model(self._device_name(), profile.language, voice.style)
         model = self._load(kind)
-        exaggeration, cfg = energy_to_params(voice.energy)
+        if mood:
+            exaggeration, cfg = director.chatterbox_params(mood, voice.energy)
+        else:
+            exaggeration, cfg = energy_to_params(voice.energy)
         try:
             try:
                 import torch
 
-                torch.manual_seed(profile.seed)  # same seed for every sentence keeps the voice steady
+                seed = profile.seed + (beat_idx * 17 if (mood or voice.expressive) else 0)
+                torch.manual_seed(seed)
             except ImportError:  # the real chatterbox always brings torch; stand-ins may not
                 pass
             kwargs: dict[str, object] = {"audio_prompt_path": str(ref)}

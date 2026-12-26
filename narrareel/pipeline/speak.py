@@ -26,6 +26,7 @@ from ..models import (
     VoiceSelection,
     WordTiming,
 )
+from ..script import director
 from ..script import duration as dur
 from ..script.analyze import SynthUnit, analyze_script, synthesis_units
 from ..timing import align as aligner
@@ -87,46 +88,62 @@ def _synthesize_units(
     cancel: threading.Event | None,
     base_fraction: float,
     span_fraction: float,
+    expressive: bool = False,
 ) -> list[_Clip]:
     """Synthesize every unit (cache first), returning trimmed 48 kHz clips with engine tempo."""
     caps = engine.capabilities
-    engine_speed = voice.speed if caps.native_speed else 1.0
-    engine_tempo = 1.0 if caps.native_speed else voice.speed
+    native_speed = engine.supports_native_speed(voice)
+    engine_speed = voice.speed if native_speed else 1.0
+    base_tempo = 1.0 if native_speed else voice.speed
     key_energy = voice.energy if caps.energy_control != "none" else None
     engine_voice = voice.model_copy(update={"speed": engine_speed})
     voice_key = engine.cache_voice_key(voice)
     done = 0
     lock = threading.Lock()
 
-    def work(unit: SynthUnit) -> _Clip:
+    def work(idx_unit: tuple[int, SynthUnit]) -> _Clip:
         nonlocal done
+        idx, unit = idx_unit
         _check(cancel)
-        key = make_key(engine.id, engine.version, voice_key, engine_speed, key_energy, unit.text)
+        spoken_key_text = (unit.tts_text or unit.text) if voice.style == "turbo" else unit.text
+        key = make_key(
+            engine.id, engine.version, voice_key, engine_speed, key_energy, spoken_key_text,
+            mood=unit.mood if expressive else None,
+            style=voice.style,
+            expressive=expressive,
+        )
         cached = cache.get(key) if cache else None
         if cached is None:
-            audio: SentenceAudio = engine.synthesize(unit.text, engine_voice)
+            audio: SentenceAudio = engine.synthesize_unit(unit, engine_voice, beat_idx=idx)
             if audio.samples.size == 0:
                 raise EngineError(f"The voice produced no audio for: {unit.text[:60]!r}")
             samples = ap.resample(audio.samples, audio.sample_rate, SR)
-            samples, trim_offset = ap.trim_silence(samples, SR)
+            pad_ms = 45.0 if expressive else 30.0
+            thresh = -48.0 if expressive else -45.0
+            samples, trim_offset = ap.trim_silence(samples, SR, threshold_db=thresh, pad_ms=pad_ms)
             cached = CachedClip(samples, audio.words, trim_offset)
             if cache:
                 cache.put(key, cached)
-        samples = ap.change_tempo(cached.samples, engine_tempo, SR) if engine_tempo != 1.0 else cached.samples
+        unit_tempo = base_tempo
+        if expressive and not native_speed and unit.mood:
+            unit_tempo = min(2.0, max(0.5, base_tempo * director.mood_tempo(unit.mood)))
+        samples = ap.change_tempo(cached.samples, unit_tempo, SR) if abs(unit_tempo - 1.0) > 1e-4 else cached.samples
+        if expressive and unit.mood:
+            samples = ap.apply_mood_eq(samples, unit.mood, SR)
         with lock:
             done += 1
             report(
                 "voice",
                 base_fraction + span_fraction * done / len(units),
-                f"Generating voice (sentence {done}/{len(units)})",
+                f"Generating voice (beat {done}/{len(units)})" if expressive else f"Generating voice (sentence {done}/{len(units)})",
                 done=done, total=len(units),
             )  # fmt: skip
-        return _Clip(unit, samples, cached.words, cached.trim_offset, engine_tempo)
+        return _Clip(unit, samples, cached.words, cached.trim_offset, unit_tempo)
 
     clips: list[_Clip] = []
     workers = max(1, min(engine.max_parallel, len(units)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(work, u) for u in units]
+        futures = [pool.submit(work, item) for item in enumerate(units)]
         try:
             for f in futures:
                 clips.append(f.result())
@@ -221,7 +238,8 @@ def speak(
             f"Run `narrareel prepare {eng.id}` first (~{status.download_size_mb} MB)."
         )
 
-    units = synthesis_units(analysis)
+    expressive = bool(voice.expressive or analysis.director_tags > 0)
+    units = synthesis_units(analysis, expressive=expressive)
     cps, basis = dur.get_cps(voice.ref, analysis.language_hint)
     speed = voice.speed
     scale = pause_scale if pause_scale is not None else 1.0
@@ -236,8 +254,8 @@ def speak(
 
     with ws.logging():
         report("prepare", 0.02, "Preparing voice")
-        lo_total = dur.layout_total(analysis, units, dur.SCALE_MIN)
-        hi_total = dur.layout_total(analysis, units, dur.SCALE_MAX)
+        lo_total = dur.layout_total(analysis, units, dur.SCALE_MIN, expressive=expressive)
+        hi_total = dur.layout_total(analysis, units, dur.SCALE_MAX, expressive=expressive)
 
         def tempo_fit(speech: float) -> tuple[float, bool]:
             """Global tempo factor needed so pauses can absorb the rest, and whether it suffices."""
@@ -254,7 +272,7 @@ def speak(
             used_voice = used_voice.model_copy(update={"speed": min(2.0, max(0.5, speed))})
             clips = _synthesize_units(
                 eng, used_voice, units, cache=cache_obj, report=report, cancel=cancel,
-                base_fraction=0.02, span_fraction=0.76,
+                base_fraction=0.02, span_fraction=0.76, expressive=expressive,
             )  # fmt: skip
             speech_actual = sum(c.seconds for c in clips)
             if not target_seconds or attempt == 1:
@@ -282,24 +300,25 @@ def speak(
                     clip.samples = ap.change_tempo(clip.samples, factor, SR)
                     clip.tempo *= factor
                 speech_actual = sum(c.seconds for c in clips)
-            scale = dur.solve_pause_scale(analysis, units, target_seconds - speech_actual)
+            scale = dur.solve_pause_scale(analysis, units, target_seconds - speech_actual, expressive=expressive)
 
-        lead, pauses, tail = dur.pause_layout(analysis, units, scale)
-        audio, spans = ap.assemble([c.samples for c in clips], pauses, lead, tail, SR)
+        lead, pauses, tail = dur.pause_layout(analysis, units, scale, expressive=expressive)
+        audio, spans = ap.assemble([c.samples for c in clips], pauses, lead, tail, SR, room_tone=expressive)
 
         # ---- word timings (before post-processing; filters keep the length)
         words = _word_timings(analysis, clips, spans, timing, report, cancel)
         sentence_bounds: dict[int, tuple[float, float]] = {}
         for clip, (s, e) in zip(clips, spans, strict=True):
-            lo_s, hi_s = sentence_bounds.get(clip.unit.sentence_idx, (s, e))
-            sentence_bounds[clip.unit.sentence_idx] = (min(lo_s, s), max(hi_s, e))
+            for sidx in clip.unit.all_sentences:
+                lo_s, hi_s = sentence_bounds.get(sidx, (s, e))
+                sentence_bounds[sidx] = (min(lo_s, s), max(hi_s, e))
         limits = [sentence_bounds[analysis.tokens[w.token_idx].sentence_idx] for w in words]
         words = enforce_quality(words, limits)
 
         # ---- post-processing
         report("voice", 0.86, "Polishing audio")
         _check(cancel)
-        if energy_processing:
+        if energy_processing and not expressive:
             audio = ap.apply_energy(audio, voice.energy, SR)
         lufs = config.load_settings().loudness_lufs if loudness is None else loudness
         audio = ap.loudnorm_two_pass(audio, SR, target=lufs)
@@ -390,12 +409,14 @@ def preview_audio(
     status = eng.status()
     if not status.available or status.needs_download:
         raise EngineUnavailable(status.reason or f"Voice engine '{eng.id}' is not ready.")
-    units = [u for u in synthesis_units(analysis) if u.sentence_idx < max_sentences]
+    expressive = bool(voice.expressive or analysis.director_tags > 0)
+    all_units = synthesis_units(analysis, expressive=expressive)
+    units = [u for u in all_units if u.sentence_idx < max_sentences][:max_sentences]
     cache_obj = None if cache is False else (cache or SentenceCache())
     clips = _synthesize_units(
         eng, voice, units, cache=cache_obj, report=_Reporter(None), cancel=None,
-        base_fraction=0.0, span_fraction=1.0,
+        base_fraction=0.0, span_fraction=1.0, expressive=expressive,
     )  # fmt: skip
-    _, pauses, _ = dur.pause_layout(analysis, units, 1.0)
-    audio, _ = ap.assemble([c.samples for c in clips], pauses, 0.05, 0.15, SR)
-    return ap.apply_energy(audio, voice.energy, SR)
+    _, pauses, _ = dur.pause_layout(analysis, units, 1.0, expressive=expressive)
+    audio, _ = ap.assemble([c.samples for c in clips], pauses, 0.05, 0.15, SR, room_tone=expressive)
+    return audio if expressive else ap.apply_energy(audio, voice.energy, SR)
