@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { PersonalModels } from '../api/types'
 import { Button } from '../components/ui'
-import { modelName } from '../lib/delivery'
+import { modelName, type VoiceStyle } from '../lib/delivery'
 import { useDraft } from '../state/project'
 import { useSession } from '../state/session'
 
 const gib = (mib: number) => (mib / 1024).toFixed(1)
 
 export function PersonalModel({ busy, onSaved }: { busy: boolean; onSaved: () => void }) {
-  const { voice, patch } = useDraft()
+  const { voice, voiceStyle, patch } = useDraft()
   const [info, setInfo] = useState<PersonalModels>()
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -55,16 +55,58 @@ export function PersonalModel({ busy, onSaved }: { busy: boolean; onSaved: () =>
         onClick={() => setRefresh(refresh + 1)}>Refresh hardware</button>
     </div>
     <div className="model-choice__options" role="group" aria-label="Voice model">
-      {(['qwen', 'chatterbox'] as const).map((id) => (
-        <button key={id} type="button" aria-pressed={id === voice.engine}
-          disabled={!info[id] || busy || saving}
-          onClick={() => patch({ voice: { ...voice, engine: id } })}>
-          <span className="studio__row"><strong>{modelName(id)}</strong>
-            {info.recommended === id && info[id] && <span className="model-choice__pick">Recommended</span>}
-          </span>
-          <span className="model-choice__detail">{!info[id] ? 'Unavailable' : id === 'qwen' ? 'English · GPU' : 'Expressive · Multilingual'}</span>
-        </button>
-      ))}
+      {(
+        [
+          {
+            key: 'qwen',
+            engine: 'qwen',
+            style: 'default' as VoiceStyle,
+            enabled: info.qwen,
+            recommended: info.recommended === 'qwen' && info.qwen,
+            detail: !info.qwen ? 'Unavailable' : 'English · GPU',
+          },
+          {
+            key: 'chatterbox',
+            engine: 'chatterbox',
+            style: 'default' as VoiceStyle,
+            enabled: info.chatterbox,
+            recommended: info.recommended === 'chatterbox' && info.chatterbox,
+            detail: !info.chatterbox ? 'Unavailable' : 'Per-beat emotion · Multilingual',
+          },
+          {
+            key: 'chatterbox-turbo',
+            engine: 'chatterbox',
+            style: 'turbo' as VoiceStyle,
+            enabled: info.chatterbox_turbo ?? info.chatterbox,
+            recommended: false,
+            detail: !(info.chatterbox_turbo ?? info.chatterbox)
+              ? 'Unavailable'
+              : `Fast · [chuckle] [sigh] [laugh]${info.chatterbox_turbo_cached ? ' · Ready' : ''}`,
+          },
+        ] as const
+      ).map((item) => {
+        const active =
+          item.engine === voice.engine &&
+          (item.engine !== 'chatterbox' || item.style === voiceStyle)
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-pressed={active}
+            disabled={!item.enabled || busy || saving}
+            onClick={() => patch({ voice: { ...voice, engine: item.engine }, voiceStyle: item.style })}
+          >
+            <span className="studio__row">
+              <strong>{modelName(item.engine, item.style)}</strong>
+              {item.recommended && <span className="model-choice__pick">Recommended</span>}
+              {item.key === 'chatterbox-turbo' && item.enabled && info.chatterbox_turbo_cached && (
+                <span className="model-choice__pick">Tags</span>
+              )}
+            </span>
+            <span className="model-choice__detail">{item.detail}</span>
+          </button>
+        )
+      })}
     </div>
     <p className="field__hint">
       {hardware.gpu ? hardware.gpu + ' · ' + gib(hardware.free_vram_mib) + ' / ' + gib(hardware.vram_mib) + ' GiB VRAM free' : 'No compatible NVIDIA GPU detected'}
