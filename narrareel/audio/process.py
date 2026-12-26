@@ -200,6 +200,16 @@ def apply_energy(samples: np.ndarray, energy: float, sr: int = SAMPLE_RATE) -> n
     return _pipe_filter(samples, sr, energy_filter(energy))
 
 
+def apply_mood_eq(samples: np.ndarray, mood: str | None, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Gentle mood-aware EQ without heavy compression so emotional dynamics stay intact."""
+    from ..script.director import mood_eq_filter
+
+    af = mood_eq_filter(mood)
+    if samples.size == 0 or not af:
+        return samples
+    return _pipe_filter(samples, sr, af)
+
+
 # ---------------------------------------------------------------- loudness
 
 _JSON_BLOCK = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
