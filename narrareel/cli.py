@@ -631,14 +631,26 @@ def clone(
 def clean(
     keep: Annotated[int | None, typer.Option(help="Always keep this many newest jobs")] = None,
     days: Annotated[float, typer.Option(help="Only delete jobs older than this")] = 7.0,
+    dry_run: Annotated[bool, typer.Option(help="Preview cleanup without changing files")] = False,
 ):
     """Delete old job folders and stale cached sentences."""
     from .jobs.workspace import clean_jobs
     from .pipeline.cache import SentenceCache
 
-    removed = clean_jobs(keep=keep, max_age_days=days)
-    cache_removed = SentenceCache().clean(max_age_days=30)
-    typer.echo(f"Removed {len(removed)} old job folders and {cache_removed} cached sentences.")
+    removed = clean_jobs(keep=keep, max_age_days=days, dry_run=dry_run)
+    cache_root = config.data_dir() / "cache" / "sentences" if dry_run else None
+    cache_removed = SentenceCache(cache_root).clean(max_age_days=30, dry_run=dry_run)
+    if dry_run:
+        for job in removed:
+            typer.echo(f"Would remove job {job.name}")
+        job_label = "job folder" if len(removed) == 1 else "job folders"
+        cache_label = "cached sentence" if cache_removed == 1 else "cached sentences"
+        typer.echo(
+            f"Would remove {len(removed)} old {job_label} and {cache_removed} {cache_label}. "
+            "Nothing was removed."
+        )
+    else:
+        typer.echo(f"Removed {len(removed)} old job folders and {cache_removed} cached sentences.")
 
 
 if __name__ == "__main__":  # pragma: no cover

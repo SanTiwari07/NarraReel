@@ -65,8 +65,8 @@ class SentenceCache:
         except OSError:
             tmp.unlink(missing_ok=True)  # a cache write failure must never fail a job
 
-    def clean(self, max_age_days: float = 30.0) -> int:
-        """Delete entries not used for ``max_age_days``. Returns how many were removed."""
+    def clean(self, max_age_days: float = 30.0, *, dry_run: bool = False) -> int:
+        """Delete stale entries, or count eligible entries without deleting on a dry run."""
         if not self.root.is_dir():
             return 0
         cutoff = time.time() - max_age_days * 86400
@@ -74,7 +74,8 @@ class SentenceCache:
         for f in self.root.glob("*/*.npz"):
             try:
                 if f.stat().st_mtime < cutoff:
-                    f.unlink()
+                    if not dry_run:
+                        f.unlink()
                     removed += 1
             except OSError:
                 continue
