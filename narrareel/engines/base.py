@@ -49,6 +49,14 @@ class TTSEngine(ABC):
     @abstractmethod
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio: ...
 
+    def synthesize_unit(self, unit, voice: VoiceSelection, *, beat_idx: int = 0) -> SentenceAudio:
+        """Synthesize a ``SynthUnit`` (may carry mood/reaction cues). Defaults to ``synthesize``."""
+        return self.synthesize(unit.text, voice)
+
+    def supports_native_speed(self, voice: VoiceSelection) -> bool:
+        """Whether this engine natively handles ``voice.speed`` for this specific voice."""
+        return self.capabilities.native_speed
+
     def cache_voice_key(self, voice: VoiceSelection) -> str:
         """What identifies this voice's sound in the sentence cache. Engines whose voice can change
         without its id changing (a re-recorded clone, a different model variant) override this."""
