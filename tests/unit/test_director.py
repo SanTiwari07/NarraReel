@@ -108,3 +108,25 @@ def test_expressive_speak_preserves_word_timings_and_target(tmp_path):
     assert "[curious]" not in srt and "[excited]" not in srt and "[pause" not in srt
     assert dur.layout_total(a, synthesis_units(a, expressive=True), 1.0, expressive=True) > 1.0
     assert director.chatterbox_params("excited", 0.5)[0] > director.chatterbox_params("suspense", 0.5)[0]
+
+
+def test_director_mood_inference_and_delivery_profiles():
+    assert director.infer_mood("Wait for it...") == "suspense"
+    assert director.infer_mood("That actually worked!") == "excited"
+    assert director.infer_mood("Have you noticed this?") == "curious"
+    assert director.infer_mood("No way.", is_first=False, is_last=False) == "dramatic"
+    assert director.infer_mood("Welcome to the full walkthrough today.", is_first=True) == "curious"
+    assert director.infer_mood("Thanks for watching until the very end.", is_last=True) == "warm"
+
+    assert director.mood_tempo("excited") > director.mood_tempo("neutral") > director.mood_tempo("whisper")
+    assert director.mood_eq_filter("excited") and director.mood_eq_filter("suspense")
+    assert director.mood_eq_filter(None) is None
+
+    excited_prosody = director.edge_mood_prosody("excited", 0.5, 1.0)
+    whisper_prosody = director.edge_mood_prosody("whisper", 0.5, 1.0)
+    assert excited_prosody != whisper_prosody
+
+    assert director.expressive_pause_default("Hello.", None, explicit_pause=0.8) == pytest.approx(0.8)
+    assert director.expressive_pause_default("Hello.", None, ends_paragraph=True) == pytest.approx(0.78)
+    assert director.expressive_pause_default("Listen.", "suspense") > director.expressive_pause_default("Normal.", None)
+    assert director.expressive_pause_default("Why?", None) > director.expressive_pause_default("Done.", None)
