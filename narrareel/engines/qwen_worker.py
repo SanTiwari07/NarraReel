@@ -57,9 +57,13 @@ def main():
                     key = req["key"]
                 torch.manual_seed(req["seed"])
                 cap = min(1500, max(360, len(req["text"].split()) * 12))
+                gen_kwargs = {}
+                for k in ("temperature", "top_p", "top_k"):
+                    if k in req and req[k] is not None:
+                        gen_kwargs[k] = req[k]
                 waves, rate = model.generate_voice_clone(
                     text=req["text"], language="English", voice_clone_prompt=prompt,
-                    max_new_tokens=cap,
+                    max_new_tokens=cap, **gen_kwargs,
                 )
                 samples = np.asarray(waves[0], dtype="<f4").reshape(-1)
                 if len(samples) / rate >= (cap - 1) / 12:

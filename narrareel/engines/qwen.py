@@ -20,6 +20,7 @@ from .. import config
 from ..download import sha256_of
 from ..errors import EngineError, EngineUnavailable
 from ..models import EngineCapabilities, EngineStatus, VoiceInfo, VoiceSelection
+from ..script import director
 from ..voices import get_profile, list_profiles, reference_path
 from . import personal
 from . import qwen_setup as setup
@@ -270,11 +271,23 @@ class QwenEngine(TTSEngine):
         return audio
 
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
+        return self._speak(text, voice)
+
+    def synthesize_unit(self, unit, voice: VoiceSelection, *, beat_idx: int = 0) -> SentenceAudio:
+        return self._speak(unit.text, voice, mood=unit.mood, beat_idx=beat_idx)
+
+    def _speak(
+        self, text: str, voice: VoiceSelection, *, mood: str | None = None, beat_idx: int = 0
+    ) -> SentenceAudio:
         if re.search(r"[\u0900-\u097f]", text):
             raise EngineError("Qwen is configured for English. Choose a Hindi-capable voice for this text.")
         with personal.activate(self.release):
             data = _request(voice.voice_id)
-            audio = self._call(dict(text=text, **data))
+            payload: dict[str, Any] = dict(text=text, **data)
+            if mood or voice.expressive:
+                payload["seed"] = data["seed"] + beat_idx * 17
+                payload.update(director.qwen_sampling(mood))
+            audio = self._call(payload)
             if audio is None or self.cache_voice_key(voice) != data["key"]:
                 raise EngineError("Voice settings changed while generating. Please retry.")
             return audio
