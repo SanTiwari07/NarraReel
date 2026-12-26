@@ -21,7 +21,8 @@ export const QUICK_TARGETS: { label: string; seconds: number }[] = [
 export const QUICK_SPEEDS = [0.75, 1, 1.25, 1.5, 2]
 
 export function slugFirstWords(text: string, count = 3): string {
-  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  const clean = text.replace(/\[(?:curious|suspense|whisper|excited|warm|calm|dramatic|sad|neutral|chuckle|laugh|sigh|gasp|cough|clear throat|pause\s+\d+(?:\.\d+)?s?)\]/gi, ' ')
+  const words = clean.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
   return words.slice(0, count).join('-') || 'video'
 }
 
