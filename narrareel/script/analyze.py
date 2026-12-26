@@ -251,7 +251,7 @@ def analyze_script(raw: str) -> ScriptAnalysis:
     last_para: int | None = None
     cue_idx = 0
 
-    for seg in segs:
+    for seg_i, seg in enumerate(segs):
         if last_para is not None and seg.para != last_para:
             active_mood = None  # reset mood cleanly at paragraph boundaries
         last_para = seg.para
@@ -307,8 +307,10 @@ def analyze_script(raw: str) -> ScriptAnalysis:
             continue  # nothing speakable in this segment (e.g. only "...")
         raw_seg = text[seg.start : seg.end]
         clean_seg = raw_seg.replace("\n", " ").strip()
-        # Include a reaction placed immediately after trailing space at line/script end.
-        react_end = seg.end + 1 if seg.end < len(text) and text[seg.end] == " " else seg.end
+        # Include a trailing reaction at line/script end without stealing a cue that opens the next sentence.
+        next_start = segs[seg_i + 1].start if seg_i + 1 < len(segs) else None
+        is_trailing_gap = seg.end < len(text) and text[seg.end] == " " and next_start != seg.end + 1
+        react_end = seg.end + 1 if is_trailing_gap else seg.end
         tts_text = director.inject_reactions(raw_seg, seg.start, react_end, cues)
         if tts_text:
             tts_text = tts_text.replace("\n", " ").strip()
@@ -432,6 +434,7 @@ class SynthUnit:
     pause_after: float | None = None
     ends_paragraph: bool = False
     sentence_indices: tuple[int, ...] = ()
+    emphasis_indices: tuple[int, ...] = ()
 
     @property
     def all_sentences(self) -> tuple[int, ...]:
@@ -480,6 +483,7 @@ def synthesis_units(
         for i, (lo, hi) in enumerate(ranges):
             text = " ".join(t.text for t in analysis.tokens[lo:hi])
             is_last_part = i == len(ranges) - 1
+            emph = tuple(idx for idx in range(lo, hi) if analysis.tokens[idx].emphasis)
             base.append(
                 SynthUnit(
                     s.idx,
@@ -491,6 +495,7 @@ def synthesis_units(
                     pause_after=s.pause_after if is_last_part else None,
                     ends_paragraph=s.ends_paragraph if is_last_part else False,
                     sentence_indices=(s.idx,),
+                    emphasis_indices=emph,
                 )
             )
 
@@ -524,6 +529,7 @@ def synthesis_units(
                 pause_after=u.pause_after,
                 ends_paragraph=u.ends_paragraph,
                 sentence_indices=prev.all_sentences + u.all_sentences,
+                emphasis_indices=prev.emphasis_indices + u.emphasis_indices,
             )
         else:
             grouped.append(u)

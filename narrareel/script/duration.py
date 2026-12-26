@@ -358,6 +358,7 @@ def pause_layout(
                 getattr(a, "mood", None),
                 ends_paragraph=ends_para,
                 explicit_pause=getattr(a, "pause_after", None),
+                next_mood=getattr(b, "mood", None) if expressive else None,
             )
             lo = min(0.15, base * 0.5)
             hi = max(1.80, base * 2.2)
