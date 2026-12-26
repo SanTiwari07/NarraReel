@@ -13,7 +13,7 @@ from ..models import ScriptAnalysis, ScriptWarning, Sentence, Token
 from . import director
 
 TERMINATORS = ".!?…।॥"
-_TERM_RUN = re.compile(r"[.!?…।॥]+[\"'”’)\]]*(?=\s|$)")
+_TERM_RUN = re.compile(r"[.!?…।॥]+[\"'”’)\]»]*(?=\s|$)")
 _EMPHASIS = re.compile(r"\*(?=\S)([^*\n]*?\S)\*")
 _URL = re.compile(r"(https?://|www\.)\S+|\b[\w.+-]+@[\w-]+\.[\w.-]+\b", re.IGNORECASE)
 
@@ -138,14 +138,14 @@ def _split_line(line: str) -> list[tuple[int, int]]:
     for m in _TERM_RUN.finditer(line):
         end = m.end()
         run = m.group()
-        core = run.rstrip("\"'”’)]")
+        core = run.rstrip("\"'”’)]»")
         rest = line[end:].lstrip()
         # Quotes do not determine capitalization: look at the text inside them,
         # including nested quotes, without changing the original sentence spans.
-        nxt = rest.lstrip("\"'“‘")[:1]
+        nxt = rest.lstrip("\"'“‘«")[:1]
         ws = max(line.rfind(" ", 0, m.start()), -1)
-        word = line[ws + 1 : end].lstrip("\"'“‘([")
-        word_l = word.lower().rstrip("\"'”’)]")
+        word = line[ws + 1 : end].lstrip("\"'“‘([«")
+        word_l = word.lower().rstrip("\"'”’)]»")
 
         if "…" in core or core.endswith("..") or len(core) >= 2 and set(core) == {"."}:
             if nxt and nxt.islower():
@@ -155,11 +155,12 @@ def _split_line(line: str) -> list[tuple[int, int]]:
                 continue
             if word_l in _SPLIT_IF_CAPITAL and not (nxt and nxt.isupper()):
                 continue
-            initial = word.rstrip("\"'”’)]")
+            initial = word.rstrip("\"'”’)]»")
             if (
                 len(initial) == 2
                 and initial[0].isalpha()
                 and initial[0].isupper()
+                and initial[1] == "."
                 and nxt and nxt.isupper()
             ):
                 continue  # initials: "J. K. Rowling", "А. С. Пушкин"
@@ -175,7 +176,7 @@ def _split_line(line: str) -> list[tuple[int, int]]:
 
 
 def _ends_with_terminator(text: str) -> bool:
-    return text.rstrip("\"'”’)]").endswith(tuple(TERMINATORS))
+    return text.rstrip("\"'”’)]»").endswith(tuple(TERMINATORS))
 
 
 @dataclass
