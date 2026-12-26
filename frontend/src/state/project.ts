@@ -80,7 +80,7 @@ export const useDraft = create<DraftStore>()(
       setBackground: (partial) => set((s) => ({ background: { ...s.background, ...partial } })),
       setExport: (partial) => set((s) => ({ export: { ...s.export, ...partial } })),
       load: (p) => {
-        const v = p.voice ?? { engine: 'edge', voice_id: 'en-US-AvaNeural', speed: 1, energy: 0.5 }
+        const v = p.voice ?? { engine: 'edge', voice_id: 'en-US-AvaNeural', speed: 1, energy: 0.5, style: 'default' as const, expressive: true }
         set({
           script: p.script,
           targetSeconds: p.duration?.target_seconds ?? null,

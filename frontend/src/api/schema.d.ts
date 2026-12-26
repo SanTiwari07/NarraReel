@@ -670,8 +670,11 @@ export interface components {
             estimate: components["schemas"]["DurationEstimate"];
             /** Cps */
             cps: number;
-            /** Director Tags */
-            director_tags?: number;
+            /**
+             * Director Tags
+             * @default 0
+             */
+            director_tags: number;
         };
         /** BackgroundConfig */
         BackgroundConfig: {
@@ -701,18 +704,12 @@ export interface components {
         };
         /** Body_clone_check_api_voices_clone_check_post */
         Body_clone_check_api_voices_clone_check_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_clone_voice_api_voices_clone_post */
         Body_clone_voice_api_voices_clone_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /** Name */
             name: string;
@@ -729,26 +726,17 @@ export interface components {
         };
         /** Body_import_custom_voice_api_voices_custom_import_post */
         Body_import_custom_voice_api_voices_custom_import_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_upload_background_api_backgrounds_post */
         Body_upload_background_api_backgrounds_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_upload_font_api_fonts_post */
         Body_upload_font_api_fonts_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** CaptionsConfig */
@@ -1012,14 +1000,12 @@ export interface components {
             plan: components["schemas"]["DurationPlan"];
             /** Cps */
             cps: number;
-            /** Director Tags */
-            director_tags?: number;
         };
         /** ProjectConfig */
         ProjectConfig: {
             /**
              * Narrareel Version
-             * @default 2.1.0
+             * @default 2.1.1
              */
             narrareel_version: string;
             /** Script */
@@ -1190,13 +1176,14 @@ export interface components {
             /**
              * Style
              * @default default
+             * @enum {string}
              */
-            style?: "default" | "turbo";
+            style: "default" | "turbo";
             /**
              * Expressive
              * @default false
              */
-            expressive?: boolean;
+            expressive: boolean;
         };
     };
     responses: never;
