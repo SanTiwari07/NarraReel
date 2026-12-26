@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import type { Project, StylePreset } from '../api/types'
+import type { VoiceStyle } from '../lib/delivery'
 
 export type Overrides = Record<string, unknown>
 export type DurationOptionKind = 'adjust_delivery' | 'speed_only' | 'edit_script'
@@ -12,6 +13,8 @@ export interface Draft {
   durationOption: DurationOptionKind | null
   speed: number
   energy: number
+  voiceStyle: VoiceStyle
+  expressive: boolean
   voice: { engine: string; voice_id: string }
   format: string
   captions: { preset: string; overrides: Overrides; font: string | null }
@@ -33,6 +36,8 @@ export const DEFAULT_DRAFT: Draft = {
   durationOption: null,
   speed: 1,
   energy: 0.5,
+  voiceStyle: 'default',
+  expressive: true,
   voice: { engine: 'edge', voice_id: 'en-US-AvaNeural' },
   format: 'reels',
   captions: { preset: 'bold-pop', overrides: {}, font: null },
@@ -83,6 +88,8 @@ export const useDraft = create<DraftStore>()(
           durationOption: (p.duration?.option as DurationOptionKind | null) ?? null,
           speed: v.speed ?? 1,
           energy: v.energy ?? 0.5,
+          voiceStyle: v.style ?? 'default',
+          expressive: v.expressive ?? true,
           voice: { engine: v.engine, voice_id: v.voice_id },
           format: p.format ?? 'reels',
           captions: {
@@ -123,9 +130,9 @@ export const useDraft = create<DraftStore>()(
         }
       }),
       partialize: (s) => {
-        const { script, targetText, targetSeconds, durationOption, speed, energy, voice, format, captions, background, export: ex } = s
+        const { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, voice, format, captions, background, export: ex } = s
         // an uploaded background lives on the server; keep only what is still valid after restart
-        return { script, targetText, targetSeconds, durationOption, speed, energy, voice, format, captions, background, export: ex }
+        return { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, voice, format, captions, background, export: ex }
       },
     },
   ),
@@ -141,7 +148,14 @@ export function toProject(d: Draft): Project {
   return {
     script: d.script,
     duration,
-    voice: { engine: d.voice.engine, voice_id: d.voice.voice_id, speed: d.speed, energy: d.energy },
+    voice: {
+      engine: d.voice.engine,
+      voice_id: d.voice.voice_id,
+      speed: d.speed,
+      energy: d.energy,
+      style: d.voice.engine === 'chatterbox' ? d.voiceStyle : 'default',
+      expressive: d.expressive,
+    },
     format: d.format,
     captions: {
       preset: d.captions.preset,
@@ -161,7 +175,7 @@ export function toProject(d: Draft): Project {
 
 /** Everything that changes the narration audio. Same key = the voice can be reused. */
 export function voiceKey(d: Draft): string {
-  return JSON.stringify([d.script, d.voice, d.speed, d.energy, d.targetSeconds, d.durationOption])
+  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.speed, d.energy, d.targetSeconds, d.durationOption])
 }
 
 /** A preset with the user's overrides folded in (for showing current control values). */
