@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "narrareel"
-version = "2.1.0"
+version = "2.1.1"
 description = "Turn your script into a Reel, Short or YouTube video - free AI voices or your own cloned voice, exact duration, viral-style captions. Local and open source."
 readme = "README.md"
 license = { text = "MIT" }
