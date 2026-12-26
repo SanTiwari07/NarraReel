@@ -111,6 +111,8 @@ def _synthesize_units(
             mood=unit.mood if expressive else None,
             style=voice.style,
             expressive=expressive,
+            emotion_ref=voice.emotion_ref,
+            emotion_strength=voice.emotion_strength,
         )
         cached = cache.get(key) if cache else None
         if cached is None:
@@ -130,6 +132,7 @@ def _synthesize_units(
         samples = ap.change_tempo(cached.samples, unit_tempo, SR) if abs(unit_tempo - 1.0) > 1e-4 else cached.samples
         if expressive and unit.mood:
             samples = ap.apply_mood_eq(samples, unit.mood, SR)
+            samples = ap.apply_mood_gain(samples, director.mood_gain_db(unit.mood))
         with lock:
             done += 1
             report(
@@ -238,7 +241,7 @@ def speak(
             f"Run `narrareel prepare {eng.id}` first (~{status.download_size_mb} MB)."
         )
 
-    expressive = bool(voice.expressive or analysis.director_tags > 0)
+    expressive = bool(voice.expressive or voice.emotion_ref or analysis.director_tags > 0)
     units = synthesis_units(analysis, expressive=expressive)
     cps, basis = dur.get_cps(voice.ref, analysis.language_hint)
     speed = voice.speed
@@ -318,7 +321,9 @@ def speak(
         # ---- post-processing
         report("voice", 0.86, "Polishing audio")
         _check(cancel)
-        if energy_processing and not expressive:
+        if expressive:
+            audio = ap.apply_word_emphasis(audio, words, analysis.tokens, SR)
+        elif energy_processing:
             audio = ap.apply_energy(audio, voice.energy, SR)
         lufs = config.load_settings().loudness_lufs if loudness is None else loudness
         audio = ap.loudnorm_two_pass(audio, SR, target=lufs)
@@ -409,7 +414,7 @@ def preview_audio(
     status = eng.status()
     if not status.available or status.needs_download:
         raise EngineUnavailable(status.reason or f"Voice engine '{eng.id}' is not ready.")
-    expressive = bool(voice.expressive or analysis.director_tags > 0)
+    expressive = bool(voice.expressive or voice.emotion_ref or analysis.director_tags > 0)
     all_units = synthesis_units(analysis, expressive=expressive)
     units = [u for u in all_units if u.sentence_idx < max_sentences][:max_sentences]
     cache_obj = None if cache is False else (cache or SentenceCache())

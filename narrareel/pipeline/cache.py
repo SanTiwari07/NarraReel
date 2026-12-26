@@ -33,12 +33,16 @@ def make_key(
     mood: str | None = None,
     style: str = "default",
     expressive: bool = False,
+    emotion_ref: str | None = None,
+    emotion_strength: float = 0.5,
 ) -> str:
     items: list[object] = [
         engine, version, voice_id, round(speed, 4), None if energy is None else round(energy, 4), text
     ]
-    if mood is not None or style != "default" or expressive:
+    if mood is not None or style != "default" or expressive or emotion_ref:
         items.extend([mood, style, expressive])
+    if emotion_ref:
+        items.extend([emotion_ref, round(emotion_strength, 3)])
     payload = json.dumps(items, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
