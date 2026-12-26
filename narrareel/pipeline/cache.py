@@ -23,12 +23,23 @@ class CachedClip:
 
 
 def make_key(
-    engine: str, version: str, voice_id: str, speed: float, energy: float | None, text: str
+    engine: str,
+    version: str,
+    voice_id: str,
+    speed: float,
+    energy: float | None,
+    text: str,
+    *,
+    mood: str | None = None,
+    style: str = "default",
+    expressive: bool = False,
 ) -> str:
-    payload = json.dumps(
-        [engine, version, voice_id, round(speed, 4), None if energy is None else round(energy, 4), text],
-        ensure_ascii=False,
-    )
+    items: list[object] = [
+        engine, version, voice_id, round(speed, 4), None if energy is None else round(energy, 4), text
+    ]
+    if mood is not None or style != "default" or expressive:
+        items.extend([mood, style, expressive])
+    payload = json.dumps(items, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
