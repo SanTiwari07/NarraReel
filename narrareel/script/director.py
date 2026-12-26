@@ -108,3 +108,48 @@ def strip_director_tags(text: str) -> tuple[str, list[DirectorCue]]:
     if not cues:
         return cleaned, []
     return cleaned, cues
+
+
+def inject_reactions(segment_text: str, seg_start: int, seg_end: int, cues: list[DirectorCue]) -> str | None:
+    """Re-insert reaction tags (e.g. ``[chuckle]``) into ``segment_text`` for Turbo synthesis.
+
+    Returns ``None`` if this segment contains no reaction cues.
+    """
+    relevant = [c for c in cues if c.kind == "reaction" and seg_start <= c.pos <= seg_end]
+    if not relevant:
+        return None
+    pieces: list[str] = []
+    cursor = 0
+    for cue in relevant:
+        rel = max(0, min(len(segment_text), cue.pos - seg_start))
+        if rel > cursor:
+            pieces.append(segment_text[cursor:rel])
+        prefix = "" if (not pieces or pieces[-1].endswith((" ", "\n"))) else " "
+        pieces.append(f"{prefix}{cue.value}")
+        if rel < len(segment_text) and not segment_text[rel].startswith((" ", "\n", ",", ".", "!", "?")):
+            pieces.append(" ")
+        cursor = rel
+    if cursor < len(segment_text):
+        pieces.append(segment_text[cursor:])
+    return re.sub(r"[ \t]{2,}", " ", "".join(pieces)).strip()
+
+
+def infer_mood(text: str, *, is_first: bool = False, is_last: bool = False) -> str | None:
+    """Lightweight zero-AI mood inference from punctuation & phrasing when no explicit tag is set."""
+    s = text.strip()
+    if not s:
+        return None
+    words = s.split()
+    if "..." in s or "…" in s:
+        return "suspense"
+    if s.endswith("!") or s.endswith('!"') or s.endswith("!”"):
+        return "excited"
+    if s.endswith("?") or s.endswith('?"') or s.endswith("?”"):
+        return "curious"
+    if len(words) <= 5 and not is_last:
+        return "dramatic"
+    if is_first:
+        return "curious"
+    if is_last:
+        return "warm"
+    return None
