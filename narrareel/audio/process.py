@@ -107,6 +107,30 @@ def make_room_tone(
     return (warm * (target / rms)).astype(np.float32)
 
 
+def _estimate_ambient_floor_db(clips: list[np.ndarray], sr: int) -> float:
+    """Estimate a natural ambient room-tone level matched to the quietest tail of ``clips``.
+
+    Clamped to ``[-62.0, -52.0] dB`` so pauses never jump abruptly in hiss level and never drop
+    into artificial digital silence.
+    """
+    frame = max(1, int(sr * 0.02))
+    quiet_levels: list[float] = []
+    for clip in clips:
+        n = clip.size // frame
+        if n < 3:
+            continue
+        frames = clip[: n * frame].reshape(n, frame)
+        rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
+        nz = rms[rms > 1e-6]
+        if nz.size >= 3:
+            q = float(np.percentile(nz, 5))
+            quiet_levels.append(20.0 * math.log10(q))
+    if not quiet_levels:
+        return -56.0
+    med = float(np.median(quiet_levels)) - 4.0
+    return float(min(-52.0, max(-62.0, med)))
+
+
 def assemble(
     clips: list[np.ndarray],
     pauses: list[float],
@@ -118,8 +142,8 @@ def assemble(
 ) -> tuple[np.ndarray, list[tuple[float, float]]]:
     """Join clips with exact sample positions. ``pauses[i]`` follows clip ``i``.
 
-    When ``room_tone=True``, clips are placed onto a subtle -56 dB ambient floor with 12 ms soft
-    fades at clip boundaries to eliminate artificial digital silence cuts.
+    When ``room_tone=True``, clips are placed onto a floor-matched warm ambient bed with 18 ms
+    raised-cosine boundary fades to eliminate abrupt digital silence cuts and hiss steps.
     """
     if len(pauses) != max(0, len(clips) - 1):
         raise ValueError("pauses must have exactly len(clips) - 1 entries")
@@ -127,8 +151,12 @@ def assemble(
     pause_n = [round(p * sr) for p in pauses]
     tail_n = round(tail * sr)
     total = lead_n + sum(c.size for c in clips) + sum(pause_n) + tail_n
-    out = make_room_tone(total, sr) if room_tone else np.zeros(total, dtype=np.float32)
-    fade = int(sr * 0.012) if room_tone else 0
+    if room_tone:
+        floor_db = _estimate_ambient_floor_db(clips, sr)
+        out = make_room_tone(total, sr, level_db=floor_db)
+    else:
+        out = np.zeros(total, dtype=np.float32)
+    fade = int(sr * 0.018) if room_tone else 0
     spans: list[tuple[float, float]] = []
     pos = lead_n
     for i, clip in enumerate(clips):
@@ -136,7 +164,8 @@ def assemble(
             seg = clip.copy()
             f = min(fade, seg.size // 4)
             if f > 1:
-                ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+                # Raised-cosine half-Hann taper for smooth, click-free clip boundaries.
+                ramp = (0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, f)))).astype(np.float32)
                 seg[:f] *= ramp
                 seg[-f:] *= ramp[::-1]
             out[pos : pos + seg.size] += seg
@@ -208,6 +237,56 @@ def apply_mood_eq(samples: np.ndarray, mood: str | None, sr: int = SAMPLE_RATE) 
     if samples.size == 0 or not af:
         return samples
     return _pipe_filter(samples, sr, af)
+
+
+def apply_mood_gain(samples: np.ndarray, gain_db: float) -> np.ndarray:
+    """Apply subtle per-beat relative loudness (clamped to [-4.5, +3.0] dB).
+
+    Preserves macro emotional dynamic contrast (intimate whisper/tenderness vs bright bursts)
+    through subsequent linear EBU R128 loudness normalization.
+    """
+    if samples.size == 0 or abs(gain_db) < 0.05:
+        return samples
+    clamped = min(3.0, max(-4.5, float(gain_db)))
+    factor = float(10.0 ** (clamped / 20.0))
+    return (samples * factor).astype(np.float32)
+
+
+def apply_word_emphasis(
+    samples: np.ndarray,
+    words,
+    tokens,
+    sr: int = SAMPLE_RATE,
+    *,
+    boost_db: float = 1.6,
+) -> np.ndarray:
+    """Apply a smooth cosine-windowed vocal focus boost over ``*emphasized*`` word spans.
+
+    Keeps exact audio length and timing unchanged while making scripted ``*word*`` cues audible.
+    """
+    if samples.size == 0 or not words or not tokens or boost_db <= 0.0:
+        return samples
+    emph_spans = [
+        (w.start, w.end)
+        for w in words
+        if 0 <= w.token_idx < len(tokens) and getattr(tokens[w.token_idx], "emphasis", False) and w.end > w.start
+    ]
+    if not emph_spans:
+        return samples
+
+    gain = np.ones(samples.size, dtype=np.float32)
+    extra = float(10.0 ** (min(3.0, boost_db) / 20.0)) - 1.0
+    pad = int(sr * 0.025)
+    for start_s, end_s in emph_spans:
+        lo = max(0, int(round(start_s * sr)) - pad)
+        hi = min(samples.size, int(round(end_s * sr)) + pad)
+        n = hi - lo
+        if n < 8:
+            continue
+        # Smooth Hann envelope peaking across the emphasized word with zero boundary clicks.
+        env = np.sin(np.linspace(0.0, math.pi, n, dtype=np.float32)) ** 2
+        gain[lo:hi] = np.maximum(gain[lo:hi], 1.0 + extra * env)
+    return (samples * gain).astype(np.float32)
 
 
 # ---------------------------------------------------------------- loudness
