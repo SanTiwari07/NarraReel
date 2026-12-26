@@ -90,16 +90,36 @@ def trim_silence(
 # ----------------------------------------------------------------- assemble
 
 
+def make_room_tone(
+    n_samples: int, sr: int = SAMPLE_RATE, level_db: float = -56.0, seed: int = 42
+) -> np.ndarray:
+    """Subtle low-passed ambient room floor so pauses never sound artificially gated."""
+    if n_samples <= 0:
+        return np.zeros(0, dtype=np.float32)
+    rng = np.random.default_rng(seed)
+    white = rng.standard_normal(n_samples).astype(np.float32)
+    # Fast moving-average low-pass (~24 samples at 48 kHz -> warm ambient texture).
+    k = max(4, round(sr / 2000))
+    kernel = np.ones(k, dtype=np.float32) / k
+    warm = np.convolve(white, kernel, mode="same")
+    rms = float(np.sqrt(np.mean(warm.astype(np.float64) ** 2)) + 1e-9)
+    target = 10.0 ** (level_db / 20.0)
+    return (warm * (target / rms)).astype(np.float32)
+
+
 def assemble(
     clips: list[np.ndarray],
     pauses: list[float],
     lead: float,
     tail: float,
     sr: int = SAMPLE_RATE,
+    *,
+    room_tone: bool = False,
 ) -> tuple[np.ndarray, list[tuple[float, float]]]:
     """Join clips with exact sample positions. ``pauses[i]`` follows clip ``i``.
 
-    Returns the audio and each clip's (start, end) in seconds.
+    When ``room_tone=True``, clips are placed onto a subtle -56 dB ambient floor with 12 ms soft
+    fades at clip boundaries to eliminate artificial digital silence cuts.
     """
     if len(pauses) != max(0, len(clips) - 1):
         raise ValueError("pauses must have exactly len(clips) - 1 entries")
@@ -107,11 +127,21 @@ def assemble(
     pause_n = [round(p * sr) for p in pauses]
     tail_n = round(tail * sr)
     total = lead_n + sum(c.size for c in clips) + sum(pause_n) + tail_n
-    out = np.zeros(total, dtype=np.float32)
+    out = make_room_tone(total, sr) if room_tone else np.zeros(total, dtype=np.float32)
+    fade = int(sr * 0.012) if room_tone else 0
     spans: list[tuple[float, float]] = []
     pos = lead_n
     for i, clip in enumerate(clips):
-        out[pos : pos + clip.size] = clip
+        if room_tone and clip.size:
+            seg = clip.copy()
+            f = min(fade, seg.size // 4)
+            if f > 1:
+                ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+                seg[:f] *= ramp
+                seg[-f:] *= ramp[::-1]
+            out[pos : pos + seg.size] += seg
+        else:
+            out[pos : pos + clip.size] = clip
         spans.append((pos / sr, (pos + clip.size) / sr))
         pos += clip.size
         if i < len(pause_n):
