@@ -20,6 +20,7 @@ import os
 import sys
 import threading
 import types
+from pathlib import Path
 
 import numpy as np
 
@@ -57,13 +58,44 @@ def pick_device(requested: str = "auto") -> str:
     return "cpu"
 
 
-def pick_model(device: str, language: str = "en") -> str:
+def pick_model(device: str, language: str = "en", style: str = "default") -> str:
     env = os.environ.get("NARRAREEL_CLONE_MODEL", "").lower()
     if env in MODELS:
         return env
     if not language.lower().startswith("en"):
         return "multilingual"
+    if style == "turbo":
+        return "turbo"
     return "original" if device in ("cuda", "mps") else "turbo"
+
+
+_TURBO_REQUIRED = ("t3_turbo_v1.safetensors", "s3gen_meanflow.safetensors", "ve.safetensors")
+
+
+def find_local_turbo_dir() -> Path | None:
+    """Locate a complete local Chatterbox Turbo snapshot, if present on disk."""
+    candidates: list[Path] = []
+    if env := os.environ.get("NARRAREEL_TURBO_DIR"):
+        candidates.append(Path(env).expanduser())
+    candidates.append(config.models_dir() / "chatterbox-turbo")
+    candidates.append(Path(r"D:\Models\narrareel-exp\chatterbox-turbo"))
+    hf_snaps = config.data_dir() / "huggingface" / "models--ResembleAI--chatterbox-turbo" / "snapshots"
+    if hf_snaps.is_dir():
+        candidates.extend(sorted(hf_snaps.iterdir(), reverse=True))
+    for folder in candidates:
+        if folder.is_dir() and all((folder / f).is_file() for f in _TURBO_REQUIRED):
+            return folder
+    return None
+
+
+def turbo_available() -> bool:
+    """True when Chatterbox is installed and English Turbo can run (local weights or downloadable)."""
+    return importlib.util.find_spec("chatterbox") is not None
+
+
+def turbo_cached() -> bool:
+    """True when Chatterbox Turbo weights are already present locally on disk."""
+    return find_local_turbo_dir() is not None
 
 
 class WatermarkerMissing(Exception):
@@ -175,7 +207,12 @@ class ChatterboxEngine(TTSEngine):
             try:
                 module = importlib.import_module(module_name)
                 _check_watermarker()
-                model = getattr(module, class_name).from_pretrained(device=device)
+                cls = getattr(module, class_name)
+                local_turbo = find_local_turbo_dir() if kind == "turbo" else None
+                if local_turbo is not None and hasattr(cls, "from_local"):
+                    model = cls.from_local(local_turbo, device)
+                else:
+                    model = cls.from_pretrained(device=device)
             except ImportError as exc:
                 raise EngineUnavailable(INSTALL_HINT) from exc
             except WatermarkerMissing as exc:
