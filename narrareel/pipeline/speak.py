@@ -409,12 +409,14 @@ def preview_audio(
     status = eng.status()
     if not status.available or status.needs_download:
         raise EngineUnavailable(status.reason or f"Voice engine '{eng.id}' is not ready.")
-    units = [u for u in synthesis_units(analysis) if u.sentence_idx < max_sentences]
+    expressive = bool(voice.expressive or analysis.director_tags > 0)
+    all_units = synthesis_units(analysis, expressive=expressive)
+    units = [u for u in all_units if u.sentence_idx < max_sentences][:max_sentences]
     cache_obj = None if cache is False else (cache or SentenceCache())
     clips = _synthesize_units(
         eng, voice, units, cache=cache_obj, report=_Reporter(None), cancel=None,
-        base_fraction=0.0, span_fraction=1.0,
+        base_fraction=0.0, span_fraction=1.0, expressive=expressive,
     )  # fmt: skip
-    _, pauses, _ = dur.pause_layout(analysis, units, 1.0)
-    audio, _ = ap.assemble([c.samples for c in clips], pauses, 0.05, 0.15, SR)
-    return ap.apply_energy(audio, voice.energy, SR)
+    _, pauses, _ = dur.pause_layout(analysis, units, 1.0, expressive=expressive)
+    audio, _ = ap.assemble([c.samples for c in clips], pauses, 0.05, 0.15, SR, room_tone=expressive)
+    return audio if expressive else ap.apply_energy(audio, voice.energy, SR)
