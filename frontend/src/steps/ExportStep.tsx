@@ -9,6 +9,7 @@ import { useCatalog } from '../state/catalog'
 import { personalEngine, modelName, deliveryName } from '../lib/delivery'
 import { toProject, useDraft, voiceKey } from '../state/project'
 import type { Draft } from '../state/project'
+import { useScriptInfo } from '../state/scriptInfo'
 import { useSession } from '../state/session'
 
 const STAGES: { id: string; label: string }[] = [
@@ -37,6 +38,8 @@ function cliCommand(d: Draft): string {
   if (d.targetSeconds) parts.push(`--target ${Math.round(d.targetSeconds)}s`)
   else if (d.speed !== 1) parts.push(`--speed ${d.speed}`)
   if (d.energy !== 0.5) parts.push(`--energy ${d.energy}`)
+  if (d.voice.engine === 'chatterbox' && d.voiceStyle === 'turbo') parts.push('--voice-style turbo')
+  if (d.expressive) parts.push('--expressive')
   parts.push(`--format ${shellArg(d.format)}`, `--style ${shellArg(d.captions.preset)}`)
   if (d.captions.font) parts.push(`--font ${shellArg(d.captions.font)}`)
   if (d.background.type === 'transparent') parts.push('--background transparent')
@@ -54,6 +57,7 @@ export function ExportStep() {
   const fonts = useCatalog((s) => s.fonts)
   const health = useCatalog((s) => s.health)
   const { job, jobVoiceKey, jobProjectKey, progress, setJob, setProgress, toast } = useSession()
+  const { analysis } = useScriptInfo()
   const navigate = useNavigate()
   const [running, setRunning] = useState<string | null>(null)
   const stop = useRef<(() => void) | null>(null)
@@ -129,7 +133,8 @@ export function ExportStep() {
   const voiceName = voices.find((v) => v.engine === draft.voice.engine && v.id === draft.voice.voice_id)?.name ?? draft.voice.voice_id
   const styleName = styles.find((s) => s.id === draft.captions.preset)?.name ?? draft.captions.preset
   const fontName = draft.captions.font ? (fonts.find((f) => f.id === draft.captions.font)?.name ?? draft.captions.font) : null
-  const words = draft.script.trim() ? draft.script.trim().split(/\s+/).length : 0
+  const words = analysis.data?.word_count ?? (draft.script.trim() ? draft.script.trim().split(/\s+/).length : 0)
+  const cues = analysis.data?.director_tags ?? 0
   const backgroundName = {
     solid: 'Plain colour',
     transparent: 'See-through',
@@ -138,10 +143,10 @@ export function ExportStep() {
   }[draft.background.type]
 
   const checklist = [
-    { label: 'Script', value: words ? `${words} words` : 'Not written yet', to: '/script', missing: !words },
+    { label: 'Script', value: words ? `${words} words${cues ? ` · ${cues} voice ${cues === 1 ? 'cue' : 'cues'}` : ''}` : 'Not written yet', to: '/script', missing: !words },
     { label: 'Length', value: draft.targetSeconds ? `Exactly ${formatDuration(draft.targetSeconds)}` : 'Natural length', to: '/length' },
-    { label: 'Voice', value: draft.voice.engine === 'ollama' ? voiceName + ' · Ollama' : personalEngine(draft.voice.engine) ? voiceName + ' · ' + modelName(draft.voice.engine) : voiceName, to: '/voice' },
-    { label: 'Delivery', value: deliveryName(draft.energy) + (draft.targetSeconds ? ' · Auto timing' : ' · ' + draft.speed.toFixed(2) + '×'), to: '/voice/sound' },
+    { label: 'Voice', value: draft.voice.engine === 'ollama' ? voiceName + ' · Ollama' : personalEngine(draft.voice.engine) ? voiceName + ' · ' + modelName(draft.voice.engine, draft.voiceStyle) : voiceName, to: '/voice' },
+    { label: 'Delivery', value: deliveryName(draft.energy) + (draft.expressive ? ' · Expressive' : '') + (draft.targetSeconds ? ' · Auto timing' : ' · ' + draft.speed.toFixed(2) + '×'), to: '/voice/sound' },
     { label: 'Captions', value: fontName ? `${styleName}, in ${fontName}` : styleName, to: '/captions' },
     { label: 'Shape', value: fmt?.name ?? draft.format, to: '/captions' },
     ...(isAudio ? [] : [{ label: 'Background', value: backgroundName, to: '/captions' }]),
