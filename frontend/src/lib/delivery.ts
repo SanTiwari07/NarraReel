@@ -20,6 +20,16 @@ export function deliveryName(energy: number) {
 
 export const MOOD_CUES = [
   { tag: '[curious]', label: 'Curious', hint: 'Engaging opening or question tone' },
+  { tag: '[discovery]', label: 'Discovery', hint: 'Puzzled build into an aha reveal' },
+  { tag: '[relief]', label: 'Relief', hint: 'Tension releasing into warmth and calm' },
+  { tag: '[joy]', label: 'Joy', hint: 'Bright excited burst that can soften intimately' },
+  { tag: '[reassurance]', label: 'Reassurance', hint: 'Gentle, steady, empathetic comfort' },
+  { tag: '[nostalgia]', label: 'Nostalgia', hint: 'Fond memory with tender quiet reflection' },
+  { tag: '[amusement]', label: 'Amusement', hint: 'Playful setup into dry comedic timing' },
+  { tag: '[frustration]', label: 'Frustration', hint: 'Controlled, clipped emphasis and clear beats' },
+  { tag: '[pride]', label: 'Pride', hint: 'Grounded build with warm final emphasis' },
+  { tag: '[wonder]', label: 'Wonder', hint: 'Hushed awe brightening with curiosity' },
+  { tag: '[apology]', label: 'Apology', hint: 'Sincere, grounded falling tone' },
   { tag: '[suspense]', label: 'Suspense', hint: 'Slower, quieter tension before a twist' },
   { tag: '[excited]', label: 'Excited', hint: 'High energy punchline or reveal' },
   { tag: '[warm]', label: 'Warm', hint: 'Relaxed, conversational closing tone' },
@@ -28,9 +38,10 @@ export const MOOD_CUES = [
 
 export const REACTION_CUES = [
   { tag: '[chuckle]', label: 'Chuckle', hint: 'Natural light laugh (Chatterbox Turbo)' },
-  { tag: '[sigh]', label: 'Sigh', hint: 'Human exhale / pause (Chatterbox Turbo)' },
+  { tag: '[sigh]', label: 'Sigh', hint: 'Human exhale / relief pivot (Chatterbox Turbo)' },
   { tag: '[gasp]', label: 'Gasp', hint: 'Quick surprised breath (Chatterbox Turbo)' },
   { tag: '[laugh]', label: 'Laugh', hint: 'Short laugh reaction (Chatterbox Turbo)' },
+  { tag: '[clear throat]', label: 'Clear throat', hint: 'Conversational opening hesitation (Chatterbox Turbo)' },
   { tag: '[pause 0.5s]', label: 'Pause', hint: 'Insert an exact 0.5s dramatic beat' },
 ] as const
 

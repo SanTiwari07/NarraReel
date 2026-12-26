@@ -15,6 +15,8 @@ export interface Draft {
   energy: number
   voiceStyle: VoiceStyle
   expressive: boolean
+  emotionRef: string | null
+  emotionStrength: number
   voice: { engine: string; voice_id: string }
   format: string
   captions: { preset: string; overrides: Overrides; font: string | null }
@@ -38,6 +40,8 @@ export const DEFAULT_DRAFT: Draft = {
   energy: 0.5,
   voiceStyle: 'default',
   expressive: true,
+  emotionRef: null,
+  emotionStrength: 0.5,
   voice: { engine: 'edge', voice_id: 'en-US-AvaNeural' },
   format: 'reels',
   captions: { preset: 'bold-pop', overrides: {}, font: null },
@@ -90,6 +94,8 @@ export const useDraft = create<DraftStore>()(
           energy: v.energy ?? 0.5,
           voiceStyle: v.style ?? 'default',
           expressive: v.expressive ?? true,
+          emotionRef: (v as { emotion_ref?: string | null }).emotion_ref ?? null,
+          emotionStrength: (v as { emotion_strength?: number }).emotion_strength ?? 0.5,
           voice: { engine: v.engine, voice_id: v.voice_id },
           format: p.format ?? 'reels',
           captions: {
@@ -130,9 +136,9 @@ export const useDraft = create<DraftStore>()(
         }
       }),
       partialize: (s) => {
-        const { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, voice, format, captions, background, export: ex } = s
+        const { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, emotionRef, emotionStrength, voice, format, captions, background, export: ex } = s
         // an uploaded background lives on the server; keep only what is still valid after restart
-        return { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, voice, format, captions, background, export: ex }
+        return { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, emotionRef, emotionStrength, voice, format, captions, background, export: ex }
       },
     },
   ),
@@ -155,6 +161,8 @@ export function toProject(d: Draft): Project {
       energy: d.energy,
       style: d.voice.engine === 'chatterbox' ? d.voiceStyle : 'default',
       expressive: d.expressive,
+      emotion_ref: d.voice.engine === 'chatterbox' ? d.emotionRef : null,
+      emotion_strength: d.emotionStrength,
     },
     format: d.format,
     captions: {
@@ -175,7 +183,7 @@ export function toProject(d: Draft): Project {
 
 /** Everything that changes the narration audio. Same key = the voice can be reused. */
 export function voiceKey(d: Draft): string {
-  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.speed, d.energy, d.targetSeconds, d.durationOption])
+  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.emotionRef, d.emotionStrength, d.speed, d.energy, d.targetSeconds, d.durationOption])
 }
 
 /** A preset with the user's overrides folded in (for showing current control values). */

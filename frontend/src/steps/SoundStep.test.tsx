@@ -125,3 +125,23 @@ it('selects Chatterbox Turbo and toggles expressive delivery in previews and exp
     ['turbo', false],
   ])
 })
+
+it('selects an expression reference and passes emotion_ref and emotion_strength to preview and project', async () => {
+  vi.spyOn(api, 'emotionReferences').mockResolvedValue([
+    { emotion: 'relief', speaker: 'S06', seconds: 12.6, direction: 'Ease into relief.' },
+    { emotion: 'discovery', speaker: 'S02', seconds: 14.0, direction: 'Jump into discovery.' },
+  ])
+  const preview = vi.spyOn(api, 'voicePreview').mockResolvedValue(new Blob(['test']))
+  studio()
+  const select = await screen.findByLabelText(/Expression reference/i)
+  fireEvent.change(select, { target: { value: 'relief' } })
+  expect(useDraft.getState().emotionRef).toBe('relief')
+  expect(toProject(useDraft.getState()).voice).toMatchObject({ emotion_ref: 'relief', emotion_strength: 0.5 })
+  fireEvent.click(screen.getByText('Generate preview'))
+  await screen.findByText('Preview ready')
+  expect(preview).toHaveBeenCalledWith(
+    'How was your morning?',
+    expect.objectContaining({ emotion_ref: 'relief', emotion_strength: 0.5 }),
+    expect.any(AbortSignal),
+  )
+})
