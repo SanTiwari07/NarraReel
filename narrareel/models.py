@@ -70,6 +70,8 @@ class VoiceSelection(BaseModel):
     energy: float = Field(0.5, ge=0.0, le=1.0)
     style: Literal["default", "turbo"] = "default"
     expressive: bool = False
+    emotion_ref: str | None = None
+    emotion_strength: float = Field(0.5, ge=0.0, le=1.0)
 
     @classmethod
     def parse(
@@ -80,6 +82,8 @@ class VoiceSelection(BaseModel):
         *,
         style: Literal["default", "turbo"] = "default",
         expressive: bool = False,
+        emotion_ref: str | None = None,
+        emotion_strength: float = 0.5,
     ) -> VoiceSelection:
         """``edge:en-US-JennyNeural`` -> VoiceSelection."""
         from .errors import ScriptError
@@ -94,6 +98,7 @@ class VoiceSelection(BaseModel):
         return cls(
             engine=engine, voice_id=voice_id, speed=speed, energy=energy,
             style=style, expressive=expressive,
+            emotion_ref=emotion_ref, emotion_strength=emotion_strength,
         )
 
     @property
