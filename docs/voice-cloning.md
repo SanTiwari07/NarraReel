@@ -126,14 +126,24 @@ NarraReel supports caption-clean inline voice cues that guide pacing and emotion
 
 | Cue type | Supported tags | How NarraReel uses them |
 |---|---|---|
-| **Mood** | `[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`, `[calm]`, `[dramatic]`, `[sad]`, `[neutral]` | Steers Chatterbox per-beat intensity, Edge Neural prosody, subtle tempo shifts, beat pauses, and gentle mood EQ |
-| **Reaction** | `[chuckle]`, `[sigh]`, `[gasp]`, `[laugh]`, `[cough]`, `[clear throat]` | Spoken natively by **Chatterbox Turbo** in your cloned voice; stripped cleanly from captions and non-Turbo engines |
-| **Timing** | `[pause]` or `[pause 0.5s]` (0.15s–3.0s) | Inserts an exact dramatic beat filled with subtle `-56 dB` room tone when Expressive mode is active |
+| **Mood** | `[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`, `[calm]`, `[dramatic]`, `[sad]`, `[neutral]`, plus conversational archetypes `[reassurance]`, `[discovery]`, `[joy]`, `[nostalgia]`, `[amusement]`, `[relief]`, `[frustration]`, `[pride]`, `[wonder]`, `[apology]`, `[tender]`, `[urgent]`, `[dry]` | Steers per-beat model sampling (`exaggeration`, `cfg_weight`, `temperature`, `top_p`), macro dynamic loudness contrast, spectral warmth EQ, subtle tempo shifts, and emotional turn pauses |
+| **Reaction** | `[chuckle]`, `[laugh]`, `[sigh]`, `[gasp]`, `[cough]`, `[clear throat]`, `[groan]`, `[sniff]`, `[shush]` | Spoken natively by **Chatterbox Turbo** in your cloned voice; stripped cleanly from captions and non-Turbo engines |
+| **Emphasis** | `*word*` | Highlighted in captions AND lifted gently in vocal focus when Expressive mode is active |
+| **Timing** | `[pause]` or `[pause 0.5s]` (0.15s–3.0s) | Inserts an exact dramatic beat filled with floor-matched ambient room tone when Expressive mode is active |
 
-In the Script step, click any tag in the cue bar to insert it at the cursor. In **Voice Studio**, toggle **Expressive pacing & emotion cues** (for thought-group phrasing, per-beat emotion routing, dynamic beat pauses, and subtle room tone instead of dead digital silence) and switch between **Chatterbox** (per-beat intensity) and **Chatterbox Turbo** (fast generation at ~2× real-time speed with native reaction tags).
+In the Script step, click any tag in the cue bar to insert it at the cursor. In **Voice Studio**, toggle **Expressive pacing & emotion cues** (for thought-group phrasing, per-beat emotion routing, emotional turn pauses, `*word*` vocal focus, and floor-matched room tone instead of dead digital silence) and switch between **Chatterbox** (per-beat intensity) and **Chatterbox Turbo** (fast generation at ~2× real-time speed with native reaction tags).
+
+### Disentangled expression references (voice identity preserved)
+
+When an emotion reference library (such as `Emotion-References/manifest.json`) is present, Chatterbox and Chatterbox Turbo support **disentangled dual-conditioning** (`--emotion-ref` and `--emotion-strength`):
+
+- Your authorized recording supplies **100%** of the `S3Gen` acoustic decoder timbre and **100%** of the `VoiceEncoder` speaker embedding.
+- Only the tail fraction (`--emotion-strength`, default `0.50`, recommended `0.45–0.55`) of the `T3` prosody conditioning tokens comes from the emotion reference's most dynamic window.
 
 ```bash
-narrareel speak script.txt --voice chatterbox:my-voice --voice-style turbo --expressive -o out/
+narrareel direct script.txt
+narrareel speak script.txt --voice chatterbox:my-voice --voice-style turbo --expressive --emotion-ref relief --emotion-strength 0.50 -o out/
+narrareel speak script.txt --voice chatterbox:my-voice --voice-style turbo --expressive --emotion-ref auto -o out/
 ```
 
 ### Local Chatterbox Turbo weight lookup
