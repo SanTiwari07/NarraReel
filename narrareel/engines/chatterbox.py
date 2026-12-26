@@ -27,6 +27,7 @@ import numpy as np
 from .. import config, model_store
 from ..errors import EngineError, EngineUnavailable
 from ..models import EngineCapabilities, EngineStatus, VoiceInfo, VoiceSelection
+from ..script import director
 from ..voices import get_profile, list_profiles, reference_path
 from . import personal
 from .base import ProgressFn, SentenceAudio, TTSEngine
@@ -249,26 +250,39 @@ class ChatterboxEngine(TTSEngine):
         # The same name can be re-recorded, and the model variant changes the sound: both must miss the cache.
         ref = reference_path(voice.voice_id)
         digest = hashlib.sha256(ref.read_bytes()).hexdigest()[:16] if ref.is_file() else "missing"
-        kind = pick_model(self._device_name(), get_profile(voice.voice_id).language)
+        kind = pick_model(self._device_name(), get_profile(voice.voice_id).language, voice.style)
         return f"{voice.voice_id}:{kind}:{digest}"
 
     def synthesize(self, text: str, voice: VoiceSelection) -> SentenceAudio:
         with personal.activate(self.release):
             return self._speak(text, voice)
 
-    def _speak(self, text: str, voice: VoiceSelection) -> SentenceAudio:
+    def synthesize_unit(self, unit, voice: VoiceSelection, *, beat_idx: int = 0) -> SentenceAudio:
+        with personal.activate(self.release):
+            profile = get_profile(voice.voice_id)
+            kind = pick_model(self._device_name(), profile.language, voice.style)
+            spoken = (unit.tts_text or unit.text) if kind == "turbo" else unit.text
+            return self._speak(spoken, voice, mood=unit.mood, beat_idx=beat_idx)
+
+    def _speak(
+        self, text: str, voice: VoiceSelection, *, mood: str | None = None, beat_idx: int = 0
+    ) -> SentenceAudio:
         profile = get_profile(voice.voice_id)
         ref = reference_path(voice.voice_id)
         if not ref.is_file():
             raise EngineError(f"The recording for '{profile.name}' is missing. Clone the voice again.")
-        kind = pick_model(self._device_name(), profile.language)
+        kind = pick_model(self._device_name(), profile.language, voice.style)
         model = self._load(kind)
-        exaggeration, cfg = energy_to_params(voice.energy)
+        if mood:
+            exaggeration, cfg = director.chatterbox_params(mood, voice.energy)
+        else:
+            exaggeration, cfg = energy_to_params(voice.energy)
         try:
             try:
                 import torch
 
-                torch.manual_seed(profile.seed)  # same seed for every sentence keeps the voice steady
+                seed = profile.seed + (beat_idx * 17 if (mood or voice.expressive) else 0)
+                torch.manual_seed(seed)
             except ImportError:  # the real chatterbox always brings torch; stand-ins may not
                 pass
             kwargs: dict[str, object] = {"audio_prompt_path": str(ref)}
