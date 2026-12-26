@@ -100,3 +100,28 @@ it('discards stale Qwen audio when the speaker corrects a transcript', async () 
   expect(save).toHaveBeenCalledWith('sample', 'fixture', 'Corrected')
   expect(screen.queryByText('Compare takes')).toBeNull()
 })
+
+it('selects Chatterbox Turbo and toggles expressive delivery in previews and exports', async () => {
+  vi.spyOn(api, 'personalModels').mockResolvedValue({
+    hardware: { gpu: 'Test GPU', vram_mib: 8151, free_vram_mib: 7100, ram_mib: 16107, available_ram_mib: 5000 },
+    recommended: 'qwen', reason: 'Enough memory', chatterbox: true, chatterbox_turbo: true, chatterbox_turbo_cached: true,
+    qwen: true, setup: null, transcript: { digest: 'fixture', text: 'Test reference', draft: false },
+  })
+  const preview = vi.spyOn(api, 'voicePreview').mockResolvedValue(new Blob(['test']))
+  studio()
+  const turbo = await screen.findByRole('button', { name: /Chatterbox Turbo/ })
+  fireEvent.click(turbo)
+  expect(turbo).toHaveAttribute('aria-pressed', 'true')
+  expect(toProject(useDraft.getState()).voice).toMatchObject({ engine: 'chatterbox', style: 'turbo', expressive: true })
+  fireEvent.click(screen.getByText('Generate preview'))
+  await screen.findByText('Preview ready')
+  const toggle = screen.getByRole('switch', { name: /Expressive pacing/ })
+  fireEvent.click(toggle)
+  expect(useDraft.getState().expressive).toBe(false)
+  fireEvent.click(screen.getByText('Generate preview'))
+  await screen.findByText('Use settings')
+  expect(preview.mock.calls.map((c) => [c[1].style, c[1].expressive])).toEqual([
+    ['turbo', true],
+    ['turbo', false],
+  ])
+})
