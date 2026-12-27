@@ -721,12 +721,18 @@ export interface components {
         };
         /** Body_clone_check_api_voices_clone_check_post */
         Body_clone_check_api_voices_clone_check_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_clone_voice_api_voices_clone_post */
         Body_clone_voice_api_voices_clone_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Name */
             name: string;
@@ -743,17 +749,26 @@ export interface components {
         };
         /** Body_import_custom_voice_api_voices_custom_import_post */
         Body_import_custom_voice_api_voices_custom_import_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_background_api_backgrounds_post */
         Body_upload_background_api_backgrounds_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_font_api_fonts_post */
         Body_upload_font_api_fonts_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CaptionsConfig */
@@ -1022,7 +1037,7 @@ export interface components {
         ProjectConfig: {
             /**
              * Narrareel Version
-             * @default 2.1.1
+             * @default 2.2.0
              */
             narrareel_version: string;
             /** Script */
