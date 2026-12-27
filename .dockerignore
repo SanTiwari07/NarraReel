@@ -13,9 +13,11 @@ docs
 *.mp3
 .pytest_cache
 .ruff_cache
+rust/target
 
 # Keep workstation-only profiles, listening exports and test runs out of builds.
 /Narrareel Model/
+/Emotion-References/
 /experiments/
 **/ratings-*.json
 **/*.narrareel-voice.zip
