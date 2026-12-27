@@ -190,6 +190,26 @@ where
     }
 }
 
+/// RAII temp-file guard ensuring temp files are unlinked on early return, error, or disconnect.
+struct TempFileGuard(Option<PathBuf>);
+
+impl TempFileGuard {
+    fn new(p: PathBuf) -> Self {
+        Self(Some(p))
+    }
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(ref p) = self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ Job & Task Runner
 
 struct JobRecord {
@@ -959,6 +979,27 @@ async fn serve_file_with_range(
     Ok(resp)
 }
 
+async fn read_multipart_limited(
+    field: &mut axum::extract::multipart::Field<'_>,
+    limit: usize,
+    too_large_msg: &str,
+) -> ApiResult<Vec<u8>> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+    {
+        if buf.len().saturating_add(chunk.len()) > limit {
+            return Err(ApiError::from(NarraReelError::Script(
+                too_large_msg.to_string(),
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
 // ------------------------------------------------------------------ System, Engines & Storage routes
 
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -1141,6 +1182,151 @@ async fn guided_text() -> Json<Value> {
         "hindi": voices::GUIDED_HINDI,
         "consent": voices::CONSENT_TEXT,
     }))
+}
+
+async fn clone_check_route(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> ApiResult<Json<Value>> {
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let data = read_multipart_limited(
+            &mut field,
+            MAX_CLONE_UPLOAD_BYTES,
+            "That recording is larger than 25 MB.",
+        )
+        .await?;
+        let backend = Arc::clone(&state.backend);
+        let (header, _) = tokio::task::spawn_blocking(move || {
+            backend.call_op(
+                json!({"op": "clone_check", "bin_bytes": data.len()}),
+                Some(&data),
+            )
+        })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+        return Ok(Json(header.get("data").cloned().unwrap_or(Value::Null)));
+    }
+    Err(ApiError::unprocessable("ValidationError", "Missing recording file."))
+}
+
+async fn clone_voice_route(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> ApiResult<Json<Value>> {
+    let mut file_bytes: Option<Vec<u8>> = None;
+    let mut name: Option<String> = None;
+    let mut consent = false;
+    let mut language = "en".to_string();
+
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+    {
+        match field.name() {
+            Some("file") => {
+                file_bytes = Some(
+                    read_multipart_limited(
+                        &mut field,
+                        MAX_CLONE_UPLOAD_BYTES,
+                        "That recording is larger than 25 MB.",
+                    )
+                    .await?,
+                );
+            }
+            Some("name") => {
+                name = field.text().await.ok();
+            }
+            Some("consent") => {
+                if let Ok(v) = field.text().await {
+                    consent = matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on");
+                }
+            }
+            Some("language") => {
+                if let Ok(v) = field.text().await {
+                    if !v.trim().is_empty() {
+                        language = v.trim().to_string();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let data = file_bytes
+        .ok_or_else(|| ApiError::unprocessable("ValidationError", "Missing recording file."))?;
+    let name_val = name
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ApiError::unprocessable("ValidationError", "Missing voice name."))?;
+
+    let backend = Arc::clone(&state.backend);
+    let (header, _) = tokio::task::spawn_blocking(move || {
+        backend.call_op(
+            json!({
+                "op": "clone_create",
+                "name": name_val,
+                "consent": consent,
+                "language": language,
+                "bin_bytes": data.len(),
+            }),
+            Some(&data),
+        )
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(header.get("data").cloned().unwrap_or(Value::Null)))
+}
+
+async fn custom_voices() -> ApiResult<Json<Vec<voices::VoiceProfile>>> {
+    let profiles = tokio::task::spawn_blocking(voices::list_profiles)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))?;
+    Ok(Json(profiles))
+}
+
+async fn delete_custom_voice(
+    State(state): State<AppState>,
+    AxumPath(voice_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let backend = Arc::clone(&state.backend);
+    tokio::task::spawn_blocking(move || -> narrareel_core::error::Result<()> {
+        let dir = voices::profile_dir(&voice_id)?;
+        let _ = voices::get_profile(&voice_id)?;
+        backend.shutdown_and_run(|| {
+            if dir.is_dir() {
+                fs::remove_dir_all(&dir)?;
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(json!({"deleted": true})))
+}
+
+async fn custom_voice_reference(
+    AxumPath(voice_id): AxumPath<String>,
+    req: Request,
+) -> ApiResult<Response> {
+    let path = tokio::task::spawn_blocking(move || -> ApiResult<PathBuf> {
+        let _ = voices::get_profile(&voice_id)?;
+        let p = voices::profile_dir(&voice_id)?.join("reference.mp3");
+        if !p.is_file() {
+            return Err(ApiError::not_found(
+                "No recording is stored for that voice.",
+            ));
+        }
+        Ok(p)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    serve_file_with_range(&path, "audio/mpeg", req, None).await
 }
 
 async fn list_emotion_refs() -> ApiResult<Json<Value>> {
