@@ -754,3 +754,40 @@ pub fn save_user_style(style: &CaptionStyle) -> Result<PathBuf> {
     fs::write(&path, serde_json::to_string_pretty(&to_save)?)?;
     Ok(path)
 }
+
+fn measure_text_px(face: Option<&ttf_parser::Face<'_>>, size: f64, spacing: f64, text: &str) -> f64 {
+    let count = text.chars().count();
+    if let Some(f) = face {
+        // libass scales Fontsize so (ascender - descender) == Fontsize.
+        let line_units = (f.ascender() as f64 - f.descender() as f64).max(1.0);
+        let scale = size / line_units;
+        let mut total = 0.0;
+        for ch in text.chars() {
+            let adv = f
+                .glyph_index(ch)
+                .and_then(|gid| f.glyph_hor_advance(gid))
+                .map(|a| a as f64 * scale)
+                .unwrap_or(size * 0.55);
+            total += adv;
+        }
+        return total + spacing * count as f64;
+    }
+    // Fallback proportional metric when font file is absent.
+    count as f64 * size * 0.56 + count as f64 * spacing
+}
+
+fn missing_glyphs(face: Option<&ttf_parser::Face<'_>>, text: &str) -> BTreeSet<char> {
+    let mut missing = BTreeSet::new();
+    let Some(f) = face else {
+        return missing;
+    };
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            continue;
+        }
+        if f.glyph_index(ch).is_none() {
+            missing.insert(ch);
+        }
+    }
+    missing
+}
