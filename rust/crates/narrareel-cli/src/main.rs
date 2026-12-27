@@ -97,6 +97,15 @@ enum Commands {
         json: bool,
     },
 
+    /// Prepare/download a local voice model (e.g. kokoro, chatterbox, qwen).
+    Prepare {
+        /// Engine id to prepare
+        engine: String,
+        /// Don't ask before downloading
+        #[arg(short, long)]
+        yes: bool,
+    },
+
     /// List caption fonts (use the id with --font).
     Fonts {
         #[arg(long)]
@@ -145,6 +154,25 @@ fn emit_json<T: serde::Serialize>(val: &T) -> Result<()> {
     Ok(())
 }
 
+fn confirm(prompt: &str, default_yes: bool) -> Result<bool> {
+    if !io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    let hint = if default_yes { "[Y/n]" } else { "[y/N]" };
+    eprint!("{prompt} {hint}: ");
+    io::stderr().flush()?;
+    let mut line = String::new();
+    let n = io::stdin().read_line(&mut line)?;
+    if n == 0 {
+        return Ok(false);
+    }
+    let low = line.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return Ok(default_yes);
+    }
+    Ok(matches!(low.as_str(), "y" | "yes"))
+}
+
 fn free_disk_gb(path: &Path) -> Option<f64> {
     #[cfg(windows)]
     {
@@ -182,6 +210,72 @@ fn free_disk_gb(path: &Path) -> Option<f64> {
     {
         let _ = path;
         None
+    }
+}
+
+fn ensure_engine_ready(
+    backend: &SpeechBackend,
+    engine_id: &str,
+    yes: bool,
+    json_out: bool,
+) -> Result<()> {
+    // Native plain-HTTP Ollama never needs a local model download.
+    if engine_id == "ollama" && config::load_settings().ollama_host.starts_with("http://") {
+        return Ok(());
+    }
+    let engines = backend.engines(&[])?;
+    let Some(info) = engines.into_iter().find(|e| e.id == engine_id) else {
+        return Err(NarraReelError::EngineUnavailable(format!(
+            "Unknown voice engine '{engine_id}'."
+        )));
+    };
+    if !info.status.available {
+        return Err(NarraReelError::EngineUnavailable(
+            info.status
+                .reason
+                .unwrap_or_else(|| format!("Voice engine '{engine_id}' is not available.")),
+        ));
+    }
+    if info.status.needs_download {
+        let mb = info.status.download_size_mb.unwrap_or(0);
+        if !yes {
+            let prompt = format!(
+                "NarraReel needs to download the {engine_id} voice model (~{mb} MB). Download now?"
+            );
+            if !confirm(&prompt, true)? {
+                return Err(NarraReelError::EngineUnavailable(format!(
+                    "Model download required for '{engine_id}' (~{mb} MB). Re-run with --yes or `narrareel prepare {engine_id}`."
+                )));
+            }
+        }
+        let mut last_pct: i32 = -1;
+        let _ = backend.call_op_progress(
+            json!({"op": "engine_prepare", "engine_id": engine_id}),
+            |fraction, message| {
+                let pct = (fraction * 100.0) as i32;
+                if !json_out && pct != last_pct && pct % 5 == 0 {
+                    eprintln!("  {message}: {pct}%");
+                    last_pct = pct;
+                }
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn progress_printer(enabled: bool) -> impl Fn(ProgressEvent) + Sync {
+    let last = Mutex::new(String::new());
+    move |ev: ProgressEvent| {
+        if !enabled {
+            return;
+        }
+        let line = format!("[{:3}%] {}", (ev.fraction * 100.0) as u32, ev.message);
+        if let Ok(mut guard) = last.lock() {
+            if *guard != line {
+                eprintln!("{line}");
+                *guard = line;
+            }
+        }
     }
 }
 
@@ -482,6 +576,50 @@ fn run(cli: Cli) -> Result<i32> {
                     println!("    -- pause {:.2}s{turn} --", b.pause_after_s);
                 }
             }
+            Ok(0)
+        }
+
+        Commands::Prepare { engine, yes } => {
+            let backend = SpeechBackend::new();
+            let engines = backend.engines(&[])?;
+            let Some(info) = engines.into_iter().find(|e| e.id == engine) else {
+                backend.shutdown();
+                return Err(NarraReelError::EngineUnavailable(format!(
+                    "Unknown voice engine '{engine}'."
+                )));
+            };
+            if !info.status.available {
+                backend.shutdown();
+                return Err(NarraReelError::EngineUnavailable(
+                    info.status
+                        .reason
+                        .unwrap_or_else(|| format!("{engine} is not available.")),
+                ));
+            }
+            if info.status.needs_download && !yes {
+                let mb = info.status.download_size_mb.unwrap_or(0);
+                if !confirm(
+                    &format!("NarraReel needs to download the {engine} voice model (~{mb} MB). Download now?"),
+                    true,
+                )? {
+                    backend.shutdown();
+                    println!("Cancelled.");
+                    return Ok(1);
+                }
+            }
+            let mut last_pct: i32 = -1;
+            let _ = backend.call_op_progress(
+                json!({"op": "engine_prepare", "engine_id": engine}),
+                |fraction, message| {
+                    let pct = (fraction * 100.0) as i32;
+                    if pct != last_pct && pct % 5 == 0 {
+                        eprintln!("  {message}: {pct}%");
+                        last_pct = pct;
+                    }
+                },
+            )?;
+            backend.shutdown();
+            println!("{} is ready.", info.display_name);
             Ok(0)
         }
 
