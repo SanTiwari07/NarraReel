@@ -1,4 +1,4 @@
-import { DEFAULT_DRAFT, effectiveStyle, getIn, setIn, toProject, voiceKey } from './project'
+import { DEFAULT_DRAFT, effectiveSpeed, effectiveStyle, getIn, setIn, toProject, useDraft, voiceKey } from './project'
 import type { StylePreset } from '../api/types'
 
 const preset = {
@@ -30,6 +30,29 @@ describe('effectiveStyle', () => {
 })
 
 describe('toProject', () => {
+  it('preserves imported render settings until the user changes them', () => {
+    const { load, patch, reset } = useDraft.getState()
+    const project = toProject(DEFAULT_DRAFT)
+    project.duration = { speed: 1.2, pause_scale: 0.8 }
+    project.export = { video: 'mp4', quality: 'fast', fps: 24, loudness_lufs: -18 }
+    project.captions = { preset: 'bold-pop', keep_emoji: true }
+    try {
+      load(project)
+      const saved = toProject(useDraft.getState())
+      expect(saved.duration).toEqual(project.duration)
+      expect(saved.export).toEqual(project.export)
+      expect(saved.captions?.keep_emoji).toBe(true)
+      expect(saved.voice?.speed).toBe(1)
+      expect(effectiveSpeed(useDraft.getState())).toBe(1.2)
+      patch({ speed: 0.9 })
+      expect(effectiveSpeed(useDraft.getState())).toBe(0.9)
+      expect(toProject(useDraft.getState()).duration).toEqual({ pause_scale: 0.8 })
+      patch({ targetSeconds: 15, speed: 1 })
+      expect(toProject(useDraft.getState()).duration).toEqual({ target_seconds: 15 })
+    } finally {
+      reset()
+    }
+  })
   it('maps the draft to the API body', () => {
     const p = toProject({
       ...DEFAULT_DRAFT,
@@ -57,5 +80,7 @@ describe('voiceKey', () => {
     expect(voiceKey({ ...a, energy: 0.9 })).not.toBe(voiceKey(a))
     expect(voiceKey({ ...a, script: 'Hi!' })).not.toBe(voiceKey(a))
     expect(voiceKey({ ...a, targetSeconds: 30 })).not.toBe(voiceKey(a))
+    expect(voiceKey({ ...a, timingOverrides: { pause_scale: 0.7 } })).not.toBe(voiceKey(a))
+    expect(voiceKey({ ...a, export: { ...a.export, loudness_lufs: -19 } })).not.toBe(voiceKey(a))
   })
 })
