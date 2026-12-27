@@ -799,6 +799,12 @@ struct VoicesQuery {
 }
 
 #[derive(Deserialize)]
+struct QwenTranscriptRequest {
+    digest: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
 struct RecentJobsQuery {
     limit: Option<usize>,
 }
@@ -1288,6 +1294,59 @@ async fn custom_voices() -> ApiResult<Json<Vec<voices::VoiceProfile>>> {
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))?;
     Ok(Json(profiles))
+}
+
+async fn personal_models_route(
+    State(state): State<AppState>,
+    AxumPath(voice_id): AxumPath<String>,
+) -> ApiResult<Response> {
+    let _ = voices::profile_dir(&voice_id)?;
+    let backend = Arc::clone(&state.backend);
+    let (header, _) = tokio::task::spawn_blocking(move || {
+        backend.call_op(json!({"op": "personal_models", "voice_id": voice_id}), None)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    let body = header.get("data").cloned().unwrap_or(Value::Null);
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(body),
+    )
+        .into_response())
+}
+
+async fn save_transcript_route(
+    State(state): State<AppState>,
+    AxumPath(voice_id): AxumPath<String>,
+    ApiJson(req): ApiJson<QwenTranscriptRequest>,
+) -> ApiResult<Json<Value>> {
+    let _ = voices::profile_dir(&voice_id)?;
+    let valid_digest = req.digest.len() == 64
+        && req
+            .digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !valid_digest || req.text.chars().count() > 2000 {
+        return Err(ApiError::unprocessable(
+            "ValidationError",
+            "Invalid transcript digest or text length.",
+        ));
+    }
+    let backend = Arc::clone(&state.backend);
+    let (header, _) = tokio::task::spawn_blocking(move || {
+        backend.call_op(
+            json!({
+                "op": "save_transcript",
+                "voice_id": voice_id,
+                "digest": req.digest,
+                "text": req.text,
+            }),
+            None,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(header.get("data").cloned().unwrap_or(json!({"saved": true}))))
 }
 
 async fn delete_custom_voice(
