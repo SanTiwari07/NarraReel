@@ -70,10 +70,15 @@ $useRust = (-not $Python) -and (Test-Path $rustExe)
 # 2. Python virtual environment (ML sidecar & fallback server) -------------------------------
 $venvPython = Join-Path $PSScriptRoot 'venv\Scripts\python.exe'
 $dotVenvPython = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path $venvPython) -and (Test-Path $dotVenvPython)) {
+if ($useRust -and -not [string]::IsNullOrWhiteSpace($env:NARRAREEL_PYTHON)) {
+    if (-not (Test-Path -LiteralPath $env:NARRAREEL_PYTHON -PathType Leaf)) {
+        Fail 'NARRAREEL_PYTHON must point to an existing Python executable.'
+    }
+    $venvPython = (Resolve-Path -LiteralPath $env:NARRAREEL_PYTHON).Path
+} elseif (-not (Test-Path $venvPython) -and (Test-Path $dotVenvPython)) {
     $venvPython = $dotVenvPython
 }
-if (-not (Test-Path $venvPython)) {
+if (-not (Test-Path -LiteralPath $venvPython)) {
     Say 'Creating virtual environment (first run only)...'
     $launcher = $null
     foreach ($candidate in @(@('py', '-3'), @('python'))) {
@@ -90,11 +95,10 @@ if (-not (Test-Path $venvPython)) {
 
 # 3. Python packages -------------------------------------------------------------------------
 $ErrorActionPreference = 'Continue'   # PowerShell 5.1 treats a native command's stderr as an error otherwise
-if ($useRust) {
-    & $venvPython -c "import narrareel" 2>$null
-} else {
-    & $venvPython -c "import fastapi, uvicorn, sse_starlette, narrareel" 2>$null
-}
+# The checkout itself makes "import narrareel" succeed even in a brand-new environment.
+$imports = 'import edge_tts, fontTools, numpy, PIL, pydantic, typer, narrareel.engines.ml_worker'
+if (-not $useRust) { $imports += ', fastapi, uvicorn, sse_starlette, multipart' }
+& $venvPython -c $imports 2>$null
 $needInstall = ($LASTEXITCODE -ne 0) -or $Update
 $ErrorActionPreference = 'Stop'
 if ($needInstall) {
