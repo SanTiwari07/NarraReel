@@ -799,6 +799,16 @@ struct VoicesQuery {
 }
 
 #[derive(Deserialize)]
+struct FoldersQuery {
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ModelFolderRequest {
+    path: String,
+}
+
+#[derive(Deserialize)]
 struct QwenTranscriptRequest {
     digest: String,
     text: String,
@@ -1088,6 +1098,83 @@ async fn install_engine_route(
             }
             backend.call_op_progress(
                 json!({"op": "engine_install", "engine_id": eid}),
+                |fraction, message| {
+                    progress(ProgressEvent {
+                        stage: "prepare".to_string(),
+                        fraction,
+                        message,
+                        detail: HashMap::new(),
+                    });
+                },
+            )
+        }),
+    )?;
+    Ok(Json(json!({"task_id": task_id})))
+}
+
+async fn storage_info_route(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let backend = Arc::clone(&state.backend);
+    let (header, _) = tokio::task::spawn_blocking(move || {
+        backend.call_op(json!({"op": "storage_info"}), None)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(header.get("data").cloned().unwrap_or(Value::Null)))
+}
+
+async fn storage_folders_route(
+    State(state): State<AppState>,
+    ApiQuery(q): ApiQuery<FoldersQuery>,
+) -> ApiResult<Json<Value>> {
+    let backend = Arc::clone(&state.backend);
+    let path = q.path;
+    let (header, _) = tokio::task::spawn_blocking(move || {
+        backend.call_op(json!({"op": "storage_folders", "path": path}), None)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(header.get("data").cloned().unwrap_or(Value::Null)))
+}
+
+async fn storage_keep_route(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let backend = Arc::clone(&state.backend);
+    let (header, _) = tokio::task::spawn_blocking(move || {
+        backend.call_op(json!({"op": "storage_keep"}), None)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(header.get("data").cloned().unwrap_or(Value::Null)))
+}
+
+async fn storage_set_route(
+    State(state): State<AppState>,
+    ApiJson(req): ApiJson<ModelFolderRequest>,
+) -> ApiResult<Json<Value>> {
+    let trimmed = req.path.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return Err(ApiError::unprocessable(
+            "ValidationError",
+            "path must be 1 to 1024 characters.",
+        ));
+    }
+    let path_owned = trimmed.to_string();
+    // Fail fast on invalid/read-only path before queuing task.
+    let backend = Arc::clone(&state.backend);
+    let check_path = path_owned.clone();
+    tokio::task::spawn_blocking(move || {
+        backend.call_op(json!({"op": "storage_check", "path": check_path}), None)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+
+    let task_id = state.runner.submit_task(
+        "storage",
+        Box::new(move |backend, progress, cancel| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(NarraReelError::Cancelled);
+            }
+            backend.call_op_progress(
+                json!({"op": "storage_set", "path": path_owned}),
                 |fraction, message| {
                     progress(ProgressEvent {
                         stage: "prepare".to_string(),
