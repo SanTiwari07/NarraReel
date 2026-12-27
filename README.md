@@ -135,7 +135,7 @@ These images show the earlier interface. In 2.2.0, use the Script cue toolbar to
   <img src="docs/assets/presets.png" alt="Caption presets: bold-pop, highlighter, karaoke, neon, one-word, keyword-emphasis, boxed, typewriter, minimal, subtitle-classic" width="720">
 </p>
 
-<p align="center"><sub>Ten of the eleven caption presets, all rendered from the same word timings.</sub></p>
+<p align="center"><sub>Ten of the twelve caption presets, all rendered from the same word timings.</sub></p>
 
 ---
 
@@ -163,7 +163,7 @@ already wrote**. It does not generate your content for you.
     <td width="50%" valign="top">
       <h3>Captions that keep people watching</h3>
       Highlight words with native, aligned or estimated timing.
-      11 presets, 20 bundled fonts, a live preview, and a transparent overlay export for your editor.
+      12 presets, 20 bundled fonts, a live preview, and a transparent overlay export for your editor.
     </td>
     <td width="50%" valign="top">
       <h3>Fast, local, and agent-ready</h3>
@@ -282,7 +282,7 @@ Released packages will include the built app already.
 <a id="caption-styles"></a>
 ## Caption styles
 
-Eleven presets designed for short video. Pick one with `--style <id>`, or list them with `narrareel styles`.
+Twelve presets designed for short video. Pick one with `--style <id>`, or list them with `narrareel styles`.
 
 <table>
   <tr>
@@ -306,7 +306,8 @@ Eleven presets designed for short video. Pick one with `--style <id>`, or list t
     <td align="center"><img src="docs/assets/captions/subtitle-classic.png" alt="subtitle-classic caption style" width="360"><br><code>subtitle-classic</code><br><sub>Classic centred subtitles</sub></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/assets/captions/comic.png" alt="Comic captions with a yellow active word and thick black outline" width="360"><br><code>comic</code><br><sub>Bangers lettering, a yellow highlight and a quick bounce</sub></td>
+    <td align="center"><img src="docs/assets/captions/comic.png" alt="Comic captions with a yellow active word and thick black outline" width="360"><br><code>comic</code><br><sub>Bangers lettering, a yellow highlight and a quick bounce</sub></td>
+    <td align="center"><img src="docs/assets/captions/paper.png" alt="Paper captions with dark ink on a warm off-white strip" width="360"><br><code>paper</code><br><sub>Dark ink on a warm paper strip, no highlight or motion</sub></td>
   </tr>
 </table>
 
@@ -585,7 +586,7 @@ the current rules of the platform you post on.
 - [x] 22 conversational mood profiles, 9 verified Chatterbox Turbo reactions, `*word*` vocal focus, floor-matched room tone, and disentangled `--emotion-ref` dual-conditioning
 - [x] Edge (online, including `MultilingualNeural`), Kokoro (offline) and Ollama speech voices
 - [x] Word timing: native, estimated, or aligned with Whisper
-- [x] 11 caption presets, 20 fonts, 4 video formats plus audio-only, transparent export
+- [x] 12 caption presets, 20 fonts, 4 video formats plus audio-only, transparent export
 - [x] Voice Studio with reference playback, model comparison (Qwen, Chatterbox, Chatterbox Turbo), Expressive toggle and delivery settings
 - [x] Safe `narrareel clean --dry-run` preview and Unicode/Cyrillic initial sentence splitting
 - [x] Hindi and Tamil fonts, plus script-based language hints for English, Hindi, Tamil and Russian

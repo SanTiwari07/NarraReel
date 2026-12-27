@@ -73,7 +73,7 @@ def test_all_presets_validate_against_schema():
         ids.append(data["id"])
     assert sorted(ids) == sorted(
         ["bold-pop", "karaoke", "boxed", "one-word", "minimal", "neon", "keyword-emphasis",
-         "subtitle-classic", "typewriter", "highlighter", "comic"]
+         "subtitle-classic", "typewriter", "highlighter", "comic", "paper"]
     )
 
 
@@ -475,3 +475,21 @@ def test_golden_ass_per_preset(preset):
         golden.write_text(res.ass, encoding="utf-8", newline="\n")
     assert golden.is_file(), "run with UPDATE_GOLDEN=1 to create golden files"
     assert res.ass == golden.read_text(encoding="utf-8")
+
+
+def test_paper_is_dark_ink_on_an_opaque_warm_backing():
+    style = resolve_style("paper")
+    assert style.font.uppercase is False
+    assert style.border_style == "box"
+    assert style.colors.box is not None and len(style.colors.box) == 7  # no alpha byte: fully opaque
+    red, green, blue = (int(style.colors.box[i : i + 2], 16) for i in (1, 3, 5))
+    assert min(red, green, blue) >= 0xE0 and red >= green >= blue  # warm off-white
+    ink = [int(style.colors.text[i : i + 2], 16) for i in (1, 3, 5)]
+    assert max(ink) <= 0x40  # dark ink
+    assert style.highlight.mode == "none" and style.highlight.scale == 1.0
+    assert style.animation.in_ == "none" and style.shadow_offset == 0
+    for fmt in ("reels", "square"):
+        ass = _build("paper", fmt=fmt).ass
+        assert "Style: Main,Inter,60," in ass
+        assert ",3,14,0," in ass  # BorderStyle 3 (opaque box), steady outline, no shadow
+        assert "\\fad" not in ass and "\\t(" not in ass  # no fade or bounce

@@ -70,6 +70,11 @@ PRESETS = [
            _colors(highlight="#FFFFFF", shadow="#00000000", box="#000000B3"), 10, 0,
            _layout(8, 2, "bottom"), _hl("none", 1.0), {"in": "none", "duration_ms": 0},
            border_style="box"),
+    _style("paper", "Paper", _font("inter-bold", 60, False),
+           _colors(text="#2B2620", highlight="#2B2620", outline="#F6F0E4", shadow="#00000000",
+                   box="#F6F0E4"),
+           14, 0, _layout(7, 2, "bottom"), _hl("none", 1.0), {"in": "none", "duration_ms": 0},
+           border_style="box"),
 ]
 
 
