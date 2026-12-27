@@ -777,6 +777,24 @@ impl AppState {
         Ok(())
     }
 
+    fn check_background(&self, project: &ProjectConfig) -> ApiResult<()> {
+        let bg = &project.background;
+        if bg.kind == "image" || bg.kind == "video" {
+            let Some(ref p_str) = bg.path else {
+                return Err(ApiError::from(NarraReelError::Script(format!(
+                    "Choose a {} file for the background.",
+                    bg.kind
+                ))));
+            };
+            let uploads = config::uploads_dir();
+            if !config::is_subpath(Path::new(p_str), &uploads) {
+                return Err(ApiError::from(NarraReelError::Script(
+                    "Upload the background file again; it is not available to the server.".into(),
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 // ------------------------------------------------------------------ Request/Response DTOs
@@ -1117,6 +1135,16 @@ async fn read_multipart_limited(
         buf.extend_from_slice(&chunk);
     }
     Ok(buf)
+}
+
+fn has_valid_image_magic(head: &[u8], ext: &str) -> bool {
+    match ext {
+        ".png" => head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+        ".jpg" | ".jpeg" => head.len() >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF,
+        ".webp" => head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP",
+        ".bmp" => head.len() >= 2 && &head[0..2] == b"BM",
+        _ => false,
+    }
 }
 
 // ------------------------------------------------------------------ System, Engines & Storage routes
@@ -1896,6 +1924,150 @@ async fn list_formats_route() -> ApiResult<Json<Vec<captions::VideoFormat>>> {
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
     Ok(Json(formats))
+}
+
+async fn upload_background_route(mut multipart: Multipart) -> ApiResult<Json<Value>> {
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let orig = field.file_name().unwrap_or("background").to_string();
+        let clean_raw: String = orig
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let ext = Path::new(&clean_raw)
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| format!(".{}", s.to_ascii_lowercase()))
+            .unwrap_or_default();
+        let kind = if matches!(ext.as_str(), ".png" | ".jpg" | ".jpeg" | ".webp" | ".bmp") {
+            "image"
+        } else if matches!(ext.as_str(), ".mp4" | ".mov" | ".webm" | ".mkv" | ".m4v") {
+            "video"
+        } else {
+            return Err(ApiError::from(NarraReelError::Script(
+                "Backgrounds must be an image (png, jpg, webp) or a video (mp4, mov, webm).".into(),
+            )));
+        };
+        let stem_raw = Path::new(&clean_raw)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("background");
+        let safe_stem: String = stem_raw.chars().take(100).collect();
+        let clean = format!("{safe_stem}{ext}");
+
+        let uploads = config::uploads_dir();
+        let nonce = Uuid::new_v4().simple().to_string();
+        let tmp = uploads.join(format!(".upload-{nonce}{ext}"));
+        let mut guard = TempFileGuard::new(tmp.clone());
+
+        let mut out = tokio::fs::File::create(&tmp)
+            .await
+            .map_err(NarraReelError::from)?;
+        let mut size = 0usize;
+        let mut hashed = 0usize;
+        let mut head_magic = Vec::with_capacity(16);
+        let mut hasher = Sha256::new();
+
+        while let Some(chunk) = field
+            .chunk()
+            .await
+            .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+        {
+            size += chunk.len();
+            if size > MAX_BACKGROUND_BYTES {
+                drop(out);
+                return Err(ApiError::from(NarraReelError::Script(
+                    "That file is larger than 2 GB.".into(),
+                )));
+            }
+            if head_magic.len() < 16 {
+                let need = (16 - head_magic.len()).min(chunk.len());
+                head_magic.extend_from_slice(&chunk[..need]);
+            }
+            if hashed < 1_000_000 {
+                let take = (1_000_000 - hashed).min(chunk.len());
+                hasher.update(&chunk[..take]);
+                hashed += take;
+            }
+            out.write_all(&chunk).await.map_err(NarraReelError::from)?;
+        }
+        out.flush().await.map_err(NarraReelError::from)?;
+        drop(out);
+
+        if kind == "image" && !has_valid_image_magic(&head_magic, &ext) {
+            return Err(ApiError::from(NarraReelError::Script(format!(
+                "'{orig}' is not a valid image file."
+            ))));
+        }
+
+        let tmp_check = tmp.clone();
+        let kind_owned = kind.to_string();
+        let valid = tokio::task::spawn_blocking(move || {
+            if kind_owned == "video" {
+                audio::probe_duration(&tmp_check).map(|_| ())
+            } else {
+                let p_s = tmp_check.to_string_lossy().to_string();
+                audio::run_ffmpeg_with_timeout(
+                    &[
+                        "-v",
+                        "error",
+                        "-protocol_whitelist",
+                        "file",
+                        "-i",
+                        &p_s,
+                        "-frames:v",
+                        "1",
+                        "-f",
+                        "null",
+                        "-",
+                    ],
+                    None,
+                    None,
+                    Some(Duration::from_secs(15)),
+                )
+                .map(|_| ())
+            }
+        })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))?;
+
+        if let Err(err) = valid {
+            return Err(ApiError::from(NarraReelError::Script(format!(
+                "'{orig}' could not be read as {kind} ({err})."
+            ))));
+        }
+
+        hasher.update(size.to_string().as_bytes());
+        let digest = format!("{:x}", hasher.finalize())[..8].to_string();
+        let final_path = uploads.join(format!("{digest}_{clean}"));
+        if final_path.is_file() {
+            // Identical content already stored; guard cleans up tmp automatically.
+        } else {
+            tokio::fs::rename(&tmp, &final_path)
+                .await
+                .map_err(NarraReelError::from)?;
+            guard.disarm();
+        }
+        return Ok(Json(json!({
+            "path": final_path.to_string_lossy(),
+            "type": kind,
+            "name": clean,
+            "size": size,
+        })));
+    }
+    Err(ApiError::unprocessable("ValidationError", "Missing background file."))
 }
 
 async fn recent_jobs_route(
