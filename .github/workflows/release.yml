@@ -46,12 +46,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Use the current README with links that work on PyPI
-        run: python publishing/scripts/pypi_readme.py publishing/README.md README.md --ref "$GITHUB_SHA"
+        run: |
+          python publishing/scripts/pypi_readme.py publishing/README.md README.md --ref "$GITHUB_SHA"
+          rm -rf publishing # keep this second checkout out of the source archive
       - run: python -m pip install build twine
       - run: python -m build
       - run: python -m twine check --strict dist/*
       - name: Check the wheel contains the web app
         run: python -c "import glob,zipfile; z=zipfile.ZipFile(glob.glob('dist/*.whl')[0]); assert any('server/static/index.html' in n for n in z.namelist())"
+      - name: Check the source archive has one copy of the app
+        run: test "$(tar tzf dist/*.tar.gz | grep -c '/cli\.py$')" = 1
       - name: Check the package version matches the tag
         run: test -f "dist/narrareel-${RELEASE_TAG##*[v-]}.tar.gz"
       - uses: actions/upload-artifact@v4
