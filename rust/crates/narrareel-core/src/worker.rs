@@ -320,6 +320,97 @@ fn decode_chunked(data: &[u8], limit: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Decode 16-bit PCM WAV including Ollama's streaming WAV (chunk length set to 0xFFFFFFFF).
+pub fn decode_pcm16_wav(data: &[u8]) -> Result<(Vec<f32>, u32)> {
+    if data.len() < 44 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
+        return Err(NarraReelError::Engine(
+            "The speech server returned invalid or incomplete audio.".into(),
+        ));
+    }
+    let mut i = 12usize;
+    let mut channels = 0u16;
+    let mut sample_rate = 0u32;
+    let mut bits_per_sample = 0u16;
+    let mut pcm_bytes: Option<&[u8]> = None;
+
+    while i + 8 <= data.len() {
+        let id = &data[i..i + 4];
+        let size = u32::from_le_bytes([data[i + 4], data[i + 5], data[i + 6], data[i + 7]]);
+        i += 8;
+        if id == b"fmt " && i + 16 <= data.len() {
+            let audio_fmt = u16::from_le_bytes([data[i], data[i + 1]]);
+            if audio_fmt != 1 {
+                return Err(NarraReelError::Engine(
+                    "Use a model that returns 16-bit PCM WAV.".into(),
+                ));
+            }
+            channels = u16::from_le_bytes([data[i + 2], data[i + 3]]);
+            sample_rate =
+                u32::from_le_bytes([data[i + 4], data[i + 5], data[i + 6], data[i + 7]]);
+            bits_per_sample = u16::from_le_bytes([data[i + 14], data[i + 15]]);
+        } else if id == b"data" {
+            let end = if size == u32::MAX {
+                data.len()
+            } else {
+                let expected_end = i.saturating_add(size as usize);
+                if expected_end > data.len() {
+                    return Err(NarraReelError::Engine(
+                        "The speech server returned truncated audio.".into(),
+                    ));
+                }
+                expected_end
+            };
+            pcm_bytes = Some(&data[i..end]);
+            break;
+        }
+        let step = if size == u32::MAX {
+            data.len().saturating_sub(i)
+        } else {
+            let padded = (size as usize).saturating_add(size as usize % 2);
+            if i.saturating_add(padded) > data.len() {
+                return Err(NarraReelError::Engine(
+                    "The speech server returned truncated audio.".into(),
+                ));
+            }
+            padded
+        };
+        i = i.saturating_add(step);
+    }
+
+    let Some(raw) = pcm_bytes else {
+        return Err(NarraReelError::Engine(
+            "WAV response contained no audio data.".into(),
+        ));
+    };
+    if bits_per_sample != 16
+        || !matches!(channels, 1 | 2)
+        || !(8_000..=192_000).contains(&sample_rate)
+    {
+        return Err(NarraReelError::Engine(
+            "The speech server returned invalid or incomplete audio.".into(),
+        ));
+    }
+    let ch = channels as usize;
+    let frame_bytes = ch * 2;
+    if raw.len() < frame_bytes || raw.len() % frame_bytes != 0 {
+        return Err(NarraReelError::Engine(
+            "The speech server returned invalid or incomplete audio.".into(),
+        ));
+    }
+    let mut out = Vec::with_capacity(raw.len() / frame_bytes);
+    for frame in raw.chunks_exact(frame_bytes) {
+        if ch == 1 {
+            let s = i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32768.0;
+            out.push(s);
+        } else {
+            let l = i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32768.0;
+            let r = i16::from_le_bytes([frame[2], frame[3]]) as f32 / 32768.0;
+            out.push(0.5 * (l + r));
+        }
+    }
+    Ok((out, sample_rate))
+}
+
 pub fn ollama_voice_meta_native(voice: &VoiceSelection) -> Result<VoiceMeta> {
     let settings = config::load_settings();
     if settings.ollama_model.trim().is_empty() {
