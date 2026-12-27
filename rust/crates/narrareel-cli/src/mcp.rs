@@ -20,6 +20,9 @@ const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const KNOWN_TOOLS: &[&str] = &[
     "narrareel_doctor",
+    "narrareel_analyze",
+    "narrareel_direct",
+    "narrareel_list_presets",
 ];
 
 fn tool_definitions() -> Value {
@@ -33,7 +36,49 @@ fn tool_definitions() -> Value {
                 "additionalProperties": false
             }
         },
+        {
+            "name": "narrareel_analyze",
+            "description": "Analyze a script for word/sentence/paragraph counts, warnings, and duration plan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "Script text to analyze." },
+                    "voice": { "type": "string", "description": "Optional <engine>:<voice> reference." },
+                    "target": { "type": "string", "description": "Optional target duration (e.g. '60s', '1:30')." }
+                },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": "narrareel_direct",
+            "description": "Build the phrase-by-phrase conversational direction plan (moods, pauses, transitions, reactions, emphasis, emotion refs).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "Script text (supports [mood], [sigh], [pause 0.7s], *emphasis*)." },
+                    "emotion_ref": { "type": ["string", "null"], "description": "Reference mode: 'auto', emotion name (e.g. 'relief'), local WAV path, or null to disable." }
+                },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": "narrareel_list_presets",
+            "description": "List available caption styles, video formats, fonts, and emotion references.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
     ])
+}
+
+fn opt_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err(NarraReelError::Script(format!("'{key}' must be a string."))),
+    }
 }
 
 fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value> {
@@ -49,6 +94,68 @@ fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value>
                 "data_dir": config::data_dir(),
                 "python_worker": config::find_python(),
                 "emotion_references": emotion_refs::list_emotion_references().len(),
+            }))
+        }
+        "narrareel_analyze" => {
+            let text = opt_str(args, "text")?
+                .ok_or_else(|| NarraReelError::Script("Missing required 'text' parameter.".into()))?;
+            let voice = opt_str(args, "voice")?;
+            let target = opt_str(args, "target")?
+                .filter(|s| !s.trim().is_empty())
+                .map(duration::parse_duration)
+                .transpose()?;
+            let a = analyze_script(text);
+            let (cps, basis) = duration::get_cps(voice, &a.language_hint);
+            let p = duration::plan(&a, Some(cps), target, basis);
+            Ok(json!({
+                "words": a.word_count,
+                "sentences": a.sentences.len(),
+                "paragraphs": a.paragraph_count,
+                "language_hint": a.language_hint,
+                "director_tags": a.director_tags,
+                "warnings": a.warnings,
+                "plan": p,
+            }))
+        }
+        "narrareel_direct" => {
+            let text = opt_str(args, "text")?
+                .ok_or_else(|| NarraReelError::Script("Missing required 'text' parameter.".into()))?;
+            // Distinguish omitted key (default "auto"), explicit null (disabled), blank string (disabled), and invalid type.
+            let emotion_ref: Option<&str> = match args.get("emotion_ref") {
+                None => Some("auto"),
+                Some(Value::Null) => None,
+                Some(Value::String(s)) => {
+                    let t = s.trim();
+                    if t.is_empty() {
+                        None
+                    } else {
+                        Some(t)
+                    }
+                }
+                Some(_) => {
+                    return Err(NarraReelError::Script(
+                        "'emotion_ref' must be a string or null.".into(),
+                    ))
+                }
+            };
+            let a = analyze_script(text);
+            let beats = director::build_performance_plan(&a, emotion_ref);
+            Ok(json!({
+                "words": a.word_count,
+                "director_tags": a.director_tags,
+                "beats": beats,
+            }))
+        }
+        "narrareel_list_presets" => {
+            let styles = captions::list_styles()?;
+            let formats = captions::list_formats()?;
+            let fonts = captions::list_fonts(None)?;
+            let refs = emotion_refs::list_emotion_references();
+            Ok(json!({
+                "styles": styles.iter().map(|s| json!({"id": s.id, "name": s.name})).collect::<Vec<_>>(),
+                "formats": formats.iter().map(|f| json!({"id": f.id, "name": f.name, "width": f.width, "height": f.height})).collect::<Vec<_>>(),
+                "fonts": fonts.iter().map(|f| json!({"id": f.id, "name": f.name, "scripts": f.scripts})).collect::<Vec<_>>(),
+                "emotion_references": refs.iter().map(|r| json!({"emotion": r.emotion, "speaker": r.speaker, "seconds": r.seconds})).collect::<Vec<_>>(),
             }))
         }
         other => Err(NarraReelError::Script(format!("Unknown MCP tool '{other}'."))),
