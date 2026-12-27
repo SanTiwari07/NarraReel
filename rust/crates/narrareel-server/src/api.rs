@@ -67,6 +67,19 @@ const RERENDER_FILES: &[&str] = &[
     "captions.srt",
 ];
 
+fn sample_text_for_lang(lang: &str) -> &'static str {
+    let base = lang.to_ascii_lowercase();
+    let short = base.split('-').next().unwrap_or("en");
+    match short {
+        "hi" => "नमस्ते, यह मेरी आवाज़ का एक छोटा सा नमूना है।",
+        "ta" => "ஒவ்வொரு சிறந்த காணொளியும் ஒரு எளிய யோசனையில் தொடங்குகிறது.",
+        "ru" => "Каждое отличное видео начинается с простой идеи.",
+        _ => "Every great video starts with a simple idea.",
+    }
+}
+
+// ------------------------------------------------------------------ Error responses & JSON extractors
+
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
@@ -760,6 +773,12 @@ struct HealthResponse {
 }
 
 #[derive(Deserialize)]
+struct VoicesQuery {
+    engine: Option<String>,
+    language: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct RecentJobsQuery {
     limit: Option<usize>,
 }
@@ -1034,6 +1053,113 @@ async fn install_engine_route(
         }),
     )?;
     Ok(Json(json!({"task_id": task_id})))
+}
+
+// ------------------------------------------------------------------ Voices & Cloning routes
+
+async fn list_voices(
+    State(state): State<AppState>,
+    ApiQuery(q): ApiQuery<VoicesQuery>,
+) -> ApiResult<Json<Value>> {
+    if let Some(ref eng) = q.engine {
+        state.check_voice_engine(eng)?;
+    }
+    let backend = Arc::clone(&state.backend);
+    let engine = q.engine.clone();
+    let language = q.language.clone();
+    let demo = state.demo;
+    let exclude = state.exclude_list();
+    let found = tokio::task::spawn_blocking(move || {
+        backend.voices(engine.as_deref(), language.as_deref(), &exclude)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    let out: Vec<Value> = found
+        .into_iter()
+        .filter(|v| !(demo && v.custom))
+        .map(|v| {
+            let vr = v.voice_ref();
+            let mut val = serde_json::to_value(&v).unwrap_or(json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("ref".to_string(), Value::String(vr));
+            }
+            val
+        })
+        .collect();
+    Ok(Json(Value::Array(out)))
+}
+
+async fn voice_sample(
+    State(state): State<AppState>,
+    AxumPath((engine, voice_id)): AxumPath<(String, String)>,
+    req: Request,
+) -> ApiResult<Response> {
+    state.check_voice_engine(&engine)?;
+    let backend = Arc::clone(&state.backend);
+    let mp3_path = tokio::task::spawn_blocking(move || -> narrareel_core::error::Result<PathBuf> {
+        let sel = VoiceSelection {
+            engine: engine.clone(),
+            voice_id: voice_id.clone(),
+            ..VoiceSelection::default()
+        };
+        let meta = backend.voice_meta(&sel)?;
+        let text = sample_text_for_lang(&meta.language);
+        let cache = config::cache_dir().join("voice_samples");
+        fs::create_dir_all(&cache)?;
+        let mut h = Sha256::new();
+        h.update(
+            json!([engine, meta.engine_version, meta.voice_key, text])
+                .to_string()
+                .as_bytes(),
+        );
+        let key = format!("{:x}", h.finalize());
+        let mp3 = cache.join(format!("{key}.mp3"));
+        if !mp3.is_file() {
+            let audio_buf = pipeline::preview_audio(text, &sel, 1, &backend)?;
+            let nonce = Uuid::new_v4().simple().to_string();
+            let tmp_wav = cache.join(format!(".tmp-{nonce}.wav"));
+            let tmp_mp3 = cache.join(format!(".tmp-{nonce}.mp3"));
+            let _wav_guard = TempFileGuard::new(tmp_wav.clone());
+            let mut mp3_guard = TempFileGuard::new(tmp_mp3.clone());
+            audio::write_wav(&tmp_wav, &audio_buf, audio::SAMPLE_RATE)?;
+            audio::encode_mp3(&tmp_wav, &tmp_mp3, "128k")?;
+            if !mp3.is_file() && fs::rename(&tmp_mp3, &mp3).is_ok() {
+                mp3_guard.disarm();
+            }
+        }
+        Ok(mp3)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    serve_file_with_range(&mp3_path, "audio/mpeg", req, None).await
+}
+
+async fn guided_text() -> Json<Value> {
+    Json(json!({
+        "energetic": voices::GUIDED_ENERGETIC,
+        "calm": voices::GUIDED_CALM,
+        "hindi": voices::GUIDED_HINDI,
+        "consent": voices::CONSENT_TEXT,
+    }))
+}
+
+async fn list_emotion_refs() -> ApiResult<Json<Value>> {
+    let items = tokio::task::spawn_blocking(|| {
+        emotion_refs::list_emotion_references()
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "emotion": r.emotion,
+                    "speaker": r.speaker,
+                    "seconds": r.seconds,
+                    "direction": r.direction,
+                })
+            })
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))?;
+    Ok(Json(Value::Array(items)))
 }
 
 async fn recent_jobs_route(
