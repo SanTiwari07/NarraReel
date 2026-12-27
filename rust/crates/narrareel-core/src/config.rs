@@ -113,6 +113,52 @@ pub fn static_ui_dir() -> PathBuf {
     package_dir().join("server").join("static")
 }
 
+/// Find the Python interpreter that hosts ML dependencies (Chatterbox, Qwen, Edge, Whisper).
+pub fn find_python() -> Option<PathBuf> {
+    if let Ok(v) = env::var("NARRAREEL_PYTHON") {
+        let p = PathBuf::from(v);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let root = repo_root();
+    let candidates = [
+        root.join("venv").join("Scripts").join("python.exe"),
+        root.join(".venv").join("Scripts").join("python.exe"),
+        root.join("venv").join("bin").join("python"),
+        root.join(".venv").join("bin").join("python"),
+    ];
+    for c in candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+    for name in ["python.exe", "python3", "python"] {
+        if let Some(found) = find_on_path(name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+    for dir in env::split_paths(&path_var) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+        #[cfg(windows)]
+        if !name.to_ascii_lowercase().ends_with(".exe") {
+            let exe = dir.join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
 pub fn load_settings() -> Settings {
     let mut s = Settings::default();
     let cfg_path = home_dir().join("config.toml");
