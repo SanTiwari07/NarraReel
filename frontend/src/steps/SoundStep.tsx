@@ -6,7 +6,7 @@ import { Button, QualityBadge, Slider, Switch } from '../components/ui'
 import { personalEngine, modelName, deliveryName, deliveryPresets, type VoiceStyle } from '../lib/delivery'
 import { formatDuration, speedQuality } from '../lib/time'
 import { useCatalog } from '../state/catalog'
-import { useDraft } from '../state/project'
+import { effectiveSpeed, useDraft } from '../state/project'
 import { useSession } from '../state/session'
 import { PersonalModel } from './PersonalModel'
 
@@ -42,7 +42,9 @@ export function SoundStep() {
 }
 
 function VoiceStudio() {
-  const { voice, voiceStyle, expressive, emotionRef, emotionStrength, speed, energy, script, targetSeconds, patch } = useDraft()
+  const draft = useDraft()
+  const { voice, voiceStyle, expressive, emotionRef, emotionStrength, energy, script, targetSeconds, patch } = draft
+  const speed = effectiveSpeed(draft)
   const voices = useCatalog((s) => s.voices)
   const health = useCatalog((s) => s.health)
   const toast = useSession((s) => s.toast)

@@ -7,7 +7,7 @@ import { downloadProject } from '../lib/projectFile'
 import { formatDuration, slugFirstWords } from '../lib/time'
 import { useCatalog } from '../state/catalog'
 import { personalEngine, modelName, deliveryName } from '../lib/delivery'
-import { toProject, useDraft, voiceKey } from '../state/project'
+import { effectiveSpeed, toProject, useDraft, voiceKey } from '../state/project'
 import type { Draft } from '../state/project'
 import { useScriptInfo } from '../state/scriptInfo'
 import { useSession } from '../state/session'
@@ -36,7 +36,7 @@ function shellArg(value: string): string {
 function cliCommand(d: Draft): string {
   const parts = ['narrareel make script.txt', `--voice ${shellArg(d.voice.engine + ':' + d.voice.voice_id)}`]
   if (d.targetSeconds) parts.push(`--target ${Math.round(d.targetSeconds)}s`)
-  else if (d.speed !== 1) parts.push(`--speed ${d.speed}`)
+  else if (effectiveSpeed(d) !== 1) parts.push(`--speed ${effectiveSpeed(d)}`)
   if (d.energy !== 0.5) parts.push(`--energy ${d.energy}`)
   if (d.voice.engine === 'chatterbox' && d.voiceStyle === 'turbo') parts.push('--voice-style turbo')
   if (d.expressive) parts.push('--expressive')
@@ -146,7 +146,7 @@ export function ExportStep() {
     { label: 'Script', value: words ? `${words} words${cues ? ` · ${cues} voice ${cues === 1 ? 'cue' : 'cues'}` : ''}` : 'Not written yet', to: '/script', missing: !words },
     { label: 'Length', value: draft.targetSeconds ? `Exactly ${formatDuration(draft.targetSeconds)}` : 'Natural length', to: '/length' },
     { label: 'Voice', value: draft.voice.engine === 'ollama' ? voiceName + ' · Ollama' : personalEngine(draft.voice.engine) ? voiceName + ' · ' + modelName(draft.voice.engine, draft.voiceStyle) : voiceName, to: '/voice' },
-    { label: 'Delivery', value: deliveryName(draft.energy) + (draft.expressive ? ' · Expressive' : '') + (draft.targetSeconds ? ' · Auto timing' : ' · ' + draft.speed.toFixed(2) + '×'), to: '/voice/sound' },
+    { label: 'Delivery', value: deliveryName(draft.energy) + (draft.expressive ? ' · Expressive' : '') + (draft.targetSeconds ? ' · Auto timing' : ' · ' + effectiveSpeed(draft).toFixed(2) + '×'), to: '/voice/sound' },
     { label: 'Captions', value: fontName ? `${styleName}, in ${fontName}` : styleName, to: '/captions' },
     { label: 'Shape', value: fmt?.name ?? draft.format, to: '/captions' },
     ...(isAudio ? [] : [{ label: 'Background', value: backgroundName, to: '/captions' }]),

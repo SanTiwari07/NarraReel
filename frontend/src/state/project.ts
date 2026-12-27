@@ -11,6 +11,7 @@ export interface Draft {
   targetText: string
   targetSeconds: number | null
   durationOption: DurationOptionKind | null
+  timingOverrides: Pick<NonNullable<Project['duration']>, 'speed' | 'pause_scale'>
   speed: number
   energy: number
   voiceStyle: VoiceStyle
@@ -36,6 +37,7 @@ export const DEFAULT_DRAFT: Draft = {
   targetText: '',
   targetSeconds: null,
   durationOption: null,
+  timingOverrides: {},
   speed: 1,
   energy: 0.5,
   voiceStyle: 'default',
@@ -76,7 +78,16 @@ export const useDraft = create<DraftStore>()(
   persist(
     (set) => ({
       ...DEFAULT_DRAFT,
-      patch: (partial) => set(partial),
+      patch: (partial) => set((s) => {
+        // Imported manual timings must not override a new length or speed chosen in the UI.
+        if ('targetSeconds' in partial || 'durationOption' in partial) {
+          return { ...partial, timingOverrides: {} }
+        }
+        if ('speed' in partial) {
+          return { ...partial, timingOverrides: { pause_scale: s.timingOverrides.pause_scale } }
+        }
+        return partial
+      }),
       setCaptions: (partial) => set((s) => ({ captions: { ...s.captions, ...partial } })),
       setOverride: (path, value) =>
         set((s) => ({ captions: { ...s.captions, overrides: setIn(s.captions.overrides, path, value) } })),
@@ -90,6 +101,7 @@ export const useDraft = create<DraftStore>()(
           targetSeconds: p.duration?.target_seconds ?? null,
           targetText: '',
           durationOption: (p.duration?.option as DurationOptionKind | null) ?? null,
+          timingOverrides: { speed: p.duration?.speed, pause_scale: p.duration?.pause_scale },
           speed: v.speed ?? 1,
           energy: v.energy ?? 0.5,
           voiceStyle: v.style ?? 'default',
@@ -138,15 +150,20 @@ export const useDraft = create<DraftStore>()(
       partialize: (s) => {
         const { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, emotionRef, emotionStrength, voice, format, captions, background, export: ex } = s
         // an uploaded background lives on the server; keep only what is still valid after restart
-        return { script, targetText, targetSeconds, durationOption, speed, energy, voiceStyle, expressive, emotionRef, emotionStrength, voice, format, captions, background, export: ex }
+        return { script, targetText, targetSeconds, durationOption, timingOverrides: s.timingOverrides, speed, energy, voiceStyle, expressive, emotionRef, emotionStrength, voice, format, captions, background, export: ex }
       },
     },
   ),
 )
 
+/** A manual duration speed takes precedence in both rendering pipelines. */
+export function effectiveSpeed(d: Draft): number {
+  return d.timingOverrides.speed ?? d.speed
+}
+
 /** The request body the server understands. */
 export function toProject(d: Draft): Project {
-  const duration: NonNullable<Project['duration']> = {}
+  const duration: NonNullable<Project['duration']> = { ...d.timingOverrides }
   if (d.targetSeconds) {
     duration.target_seconds = d.targetSeconds
     if (d.durationOption) duration.option = d.durationOption
@@ -183,7 +200,7 @@ export function toProject(d: Draft): Project {
 
 /** Everything that changes the narration audio. Same key = the voice can be reused. */
 export function voiceKey(d: Draft): string {
-  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.emotionRef, d.emotionStrength, d.speed, d.energy, d.targetSeconds, d.durationOption])
+  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.emotionRef, d.emotionStrength, d.speed, d.energy, d.targetSeconds, d.durationOption, d.timingOverrides])
 }
 
 /** A preset with the user's overrides folded in (for showing current control values). */
