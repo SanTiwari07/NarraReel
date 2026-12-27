@@ -282,6 +282,7 @@ export function AiVoiceStep() {
   const [chosenLanguage, setLanguage] = useState<string | null>(null)
   const [gender, setGender] = useState<Gender>('all')
   const [limit, setLimit] = useState(PAGE)
+  const [query, setQuery] = useState('')
   const [playing, setPlaying] = useState<string | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
 
@@ -306,16 +307,18 @@ export function AiVoiceStep() {
   }, [])
   useEffect(() => {
     setLimit(PAGE)
-  }, [lang, gender, engine])
+  }, [lang, gender, engine, query])
 
+  const search = query.trim().toLowerCase()
   const filtered = useMemo(
     () =>
       available.filter(
         (v) =>
           (lang === 'all' || v.language.split('-')[0] === lang) &&
-          (gender === 'all' || v.gender === gender),
+          (gender === 'all' || v.gender === gender) &&
+          (search === '' || v.name.toLowerCase().includes(search) || v.id.toLowerCase().includes(search)),
       ),
-    [available, lang, gender],
+    [available, lang, gender, search],
   )
 
   const stopAudio = () => {
@@ -392,6 +395,21 @@ export function AiVoiceStep() {
             ]}
           />
         </div>
+        <div className="field filter-bar__lang">
+          <label className="field__label" htmlFor="voice-search">
+            Search voices
+          </label>
+          <input
+            id="voice-search"
+            className="input"
+            type="search"
+            value={query}
+            placeholder="Name or ID, e.g. Ava"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
       </div>
 
       {voicesError && (
@@ -409,7 +427,11 @@ export function AiVoiceStep() {
       ) : engines.length === 0 ? (
         <p className="empty">No ready-made voices are available. Check your voice setup below.</p>
       ) : filtered.length === 0 ? (
-        <p className="empty">No voices match. Try another language, or choose Any.</p>
+        <p className="empty">
+          {search === ''
+            ? 'No voices match. Try another language, or choose Any.'
+            : 'No voices match your search. Try part of a name or voice ID, or clear the search.'}
+        </p>
       ) : (
         <ul className="vtile-grid" role="radiogroup" aria-label="Voices">
           {shown.map((v) => (
