@@ -426,3 +426,48 @@ pub fn mood_eq_filter(mood: Option<&str>) -> Option<&'static str> {
         None
     }
 }
+
+pub fn transition_pause_bonus(prev_mood: Option<&str>, next_mood: Option<&str>) -> f64 {
+    match (prev_mood, next_mood) {
+        (Some(a), Some(b)) if a != b && !(a == "neutral" && b == "neutral") => {
+            EMOTIONAL_TRANSITION_PAUSE_BONUS
+        }
+        _ => 0.0,
+    }
+}
+
+pub fn expressive_pause_default(
+    text: &str,
+    mood: Option<&str>,
+    ends_paragraph: bool,
+    explicit_pause: Option<f64>,
+    next_mood: Option<&str>,
+) -> f64 {
+    if let Some(p) = explicit_pause {
+        return p.clamp(MIN_PAUSE_SECONDS, MAX_PAUSE_SECONDS);
+    }
+    if ends_paragraph {
+        return 0.78;
+    }
+    let s = text.trim();
+    let mut base = if let Some(m) = mood {
+        if m != "neutral" {
+            get_mood_profile(Some(m)).pause_after
+        } else {
+            0.34
+        }
+    } else {
+        0.34
+    };
+
+    if s.contains("...") || s.contains('…') {
+        base = base.max(0.58);
+    } else if s.ends_with('?') || s.ends_with("?\"") || s.ends_with("?\u{201d}") {
+        base = base.max(0.48);
+    } else if s.ends_with('!') || s.ends_with("!\"") || s.ends_with("!\u{201d}") {
+        base = base.max(0.42);
+    }
+
+    let bonus = transition_pause_bonus(mood, next_mood);
+    ((base + bonus).min(1.10) * 1000.0).round() / 1000.0
+}
