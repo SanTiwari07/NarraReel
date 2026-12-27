@@ -309,3 +309,136 @@ pub fn spoken_char_count(tokens: &[Token]) -> usize {
         .filter(|&ch| ch.is_alphanumeric() || is_combining_mark(ch))
         .count()
 }
+
+// ------------------------------------------------------------------ synthesis units
+
+#[derive(Debug, Clone)]
+pub struct SynthUnit {
+    pub sentence_idx: usize,
+    pub token_start: usize,
+    pub token_end: usize,
+    pub text: String,
+    pub mood: Option<String>,
+    pub tts_text: Option<String>,
+    pub pause_after: Option<f64>,
+    pub ends_paragraph: bool,
+    pub sentence_indices: Vec<usize>,
+    pub emphasis_indices: Vec<usize>,
+}
+
+impl SynthUnit {
+    pub fn all_sentences(&self) -> &[usize] {
+        &self.sentence_indices
+    }
+}
+
+fn best_split(tokens: &[Token], lo: usize, hi: usize) -> usize {
+    let mid = (lo + hi) / 2;
+    let mut best: Option<usize> = None;
+    let mut best_dist: Option<usize> = None;
+    for i in (lo + 1)..hi {
+        let prev = tokens[i - 1].text.trim_end();
+        if prev.ends_with([';', ':', '—', ',', '–']) {
+            let dist = i.abs_diff(mid);
+            if best_dist.map(|bd| dist < bd).unwrap_or(true) {
+                best = Some(i);
+                best_dist = Some(dist);
+            }
+        }
+    }
+    best.unwrap_or(mid)
+}
+
+fn split_range(tokens: &[Token], lo: usize, hi: usize, limit: usize) -> Vec<(usize, usize)> {
+    if hi - lo <= limit {
+        return vec![(lo, hi)];
+    }
+    let cut = best_split(tokens, lo, hi);
+    let mut left = split_range(tokens, lo, cut, limit);
+    left.extend(split_range(tokens, cut, hi, limit));
+    left
+}
+
+pub fn synthesis_units(
+    analysis: &ScriptAnalysis,
+    limit: usize,
+    expressive: bool,
+    group_words: usize,
+) -> Vec<SynthUnit> {
+    let limit = limit.max(1);
+    let mut base = Vec::new();
+    let total_s = analysis.sentences.len();
+    for s in &analysis.sentences {
+        let mood = if s.mood.is_some() {
+            s.mood.clone()
+        } else if expressive {
+            director::infer_mood(&s.text, s.idx == 0, s.idx + 1 == total_s).map(String::from)
+        } else {
+            None
+        };
+        let ranges = split_range(&analysis.tokens, s.token_start, s.token_end, limit);
+        let n_ranges = ranges.len();
+        for (i, (lo, hi)) in ranges.into_iter().enumerate() {
+            let text = analysis.tokens[lo..hi]
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let is_last = i + 1 == n_ranges;
+            let emphasis_indices = (lo..hi)
+                .filter(|&idx| analysis.tokens[idx].emphasis)
+                .collect();
+            base.push(SynthUnit {
+                sentence_idx: s.idx,
+                token_start: lo,
+                token_end: hi,
+                text,
+                mood: mood.clone(),
+                tts_text: if n_ranges == 1 { s.tts_text.clone() } else { None },
+                pause_after: if is_last { s.pause_after } else { None },
+                ends_paragraph: if is_last { s.ends_paragraph } else { false },
+                sentence_indices: vec![s.idx],
+                emphasis_indices,
+            });
+        }
+    }
+
+    if !expressive || base.len() <= 1 {
+        return base;
+    }
+
+    let mut grouped: Vec<SynthUnit> = Vec::new();
+    for u in base {
+        let can_merge = grouped.last().map(|prev| {
+            !prev.ends_paragraph
+                && prev.pause_after.is_none()
+                && prev.mood == u.mood
+                && u.sentence_idx != prev.sentence_idx
+                && prev.sentence_indices.len() < 3
+                && (u.token_end - prev.token_start) <= group_words
+                && !prev.text.trim_end().ends_with(['?', '!', '…'])
+                && !prev.text.trim_end().ends_with("...")
+        }).unwrap_or(false);
+
+        if can_merge {
+            let prev = grouped.last_mut().unwrap();
+            let prev_tts = prev.tts_text.as_deref().unwrap_or(&prev.text).to_string();
+            let cur_tts = u.tts_text.as_deref().unwrap_or(&u.text).to_string();
+            let merged_tts = if prev.tts_text.is_some() || u.tts_text.is_some() {
+                Some(format!("{prev_tts} {cur_tts}"))
+            } else {
+                None
+            };
+            prev.token_end = u.token_end;
+            prev.text = format!("{} {}", prev.text, u.text);
+            prev.tts_text = merged_tts;
+            prev.pause_after = u.pause_after;
+            prev.ends_paragraph = u.ends_paragraph;
+            prev.sentence_indices.extend(u.sentence_indices);
+            prev.emphasis_indices.extend(u.emphasis_indices);
+        } else {
+            grouped.push(u);
+        }
+    }
+    grouped
+}
