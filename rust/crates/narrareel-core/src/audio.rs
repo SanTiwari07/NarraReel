@@ -604,6 +604,40 @@ pub fn assemble(
     Ok((out, spans))
 }
 
+// ------------------------------------------------------------------ tempo, energy, mood, emphasis
+
+pub fn tempo_filter(factor: f64) -> Result<String> {
+    if factor <= 0.0 || !factor.is_finite() {
+        return Err(NarraReelError::Script(
+            "tempo factor must be positive".to_string(),
+        ));
+    }
+    let mut stages = Vec::new();
+    let mut f = factor;
+    while f > 2.0 {
+        stages.push(2.0);
+        f /= 2.0;
+    }
+    while f < 0.5 {
+        stages.push(0.5);
+        f /= 0.5;
+    }
+    stages.push(f);
+    Ok(stages
+        .into_iter()
+        .map(|s| format!("atempo={s:.6}"))
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
+pub fn change_tempo(samples: &[f32], factor: f64, sr: u32) -> Result<Vec<f32>> {
+    if (factor - 1.0).abs() < 1e-4 || samples.is_empty() {
+        return Ok(samples.to_vec());
+    }
+    let af = tempo_filter(factor)?;
+    pipe_filter(samples, sr, &af, None)
+}
+
 pub fn energy_filter(energy: f64) -> String {
     let e = energy.clamp(0.0, 1.0);
     let ratio = 1.5 + 2.5 * e;
@@ -691,6 +725,76 @@ pub fn apply_word_emphasis(
         .zip(gain.iter())
         .map(|(&s, &g)| s * g)
         .collect()
+}
+
+// ------------------------------------------------------------------ loudness
+
+pub fn measure_loudness(samples: &[f32], sr: u32, target: f64) -> Result<Value> {
+    let sr_str = sr.to_string();
+    let af = format!("loudnorm=I={target}:TP=-1.0:LRA=11:print_format=json");
+    let raw = samples_to_le_bytes(samples);
+    let (_, stderr) = run_ffmpeg(
+        &[
+            "-v",
+            "info",
+            "-f",
+            "f32le",
+            "-ar",
+            &sr_str,
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-af",
+            &af,
+            "-f",
+            "null",
+            "-",
+        ],
+        Some(&raw),
+        None,
+    )?;
+    let err_txt = String::from_utf8_lossy(&stderr);
+    let m = JSON_BLOCK_RE.find(&err_txt).ok_or_else(|| {
+        NarraReelError::FFmpeg(
+            "Could not measure loudness (ffmpeg printed no loudnorm result).".to_string(),
+        )
+    })?;
+    Ok(serde_json::from_str(m.as_str())?)
+}
+
+pub fn loudnorm_two_pass(
+    samples: &[f32],
+    sr: u32,
+    target: f64,
+    true_peak: f64,
+) -> Result<Vec<f32>> {
+    if samples.is_empty() || !samples.iter().any(|&s| s.abs() > 1e-5) {
+        return Ok(samples.to_vec());
+    }
+    let stats = measure_loudness(samples, sr, target)?;
+    let get_str = |k: &str| stats.get(k).and_then(|v| v.as_str());
+    let Some(in_i) = get_str("input_i") else {
+        return Ok(samples.to_vec());
+    };
+    let Ok(measured_i) = in_i.parse::<f64>() else {
+        return Ok(samples.to_vec());
+    };
+    if !measured_i.is_finite() {
+        return Ok(samples.to_vec());
+    }
+    let (Some(in_tp), Some(in_lra), Some(in_thresh), Some(offset)) = (
+        get_str("input_tp"),
+        get_str("input_lra"),
+        get_str("input_thresh"),
+        get_str("target_offset"),
+    ) else {
+        return Ok(samples.to_vec());
+    };
+    let af = format!(
+        "loudnorm=I={target}:TP={true_peak}:LRA=11:measured_I={in_i}:measured_TP={in_tp}:measured_LRA={in_lra}:measured_thresh={in_thresh}:offset={offset}:linear=true,aresample={sr}"
+    );
+    pipe_filter(samples, sr, &af, None)
 }
 
 // ------------------------------------------------------------------ WAV & MP3
