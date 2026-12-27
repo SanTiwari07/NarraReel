@@ -533,6 +533,77 @@ pub fn estimate_ambient_floor_db(clips: &[&[f32]], sr: u32) -> f64 {
     (med - 4.0).clamp(-62.0, -52.0)
 }
 
+/// Mono samples and the start and end times of each clip in seconds.
+pub type AssembledAudio = (Vec<f32>, Vec<(f64, f64)>);
+
+pub fn assemble(
+    clips: &[&[f32]],
+    pauses: &[f64],
+    lead: f64,
+    tail: f64,
+    sr: u32,
+    room_tone: bool,
+) -> Result<AssembledAudio> {
+    if pauses.len() != clips.len().saturating_sub(1) {
+        return Err(NarraReelError::Script(
+            "pauses must have exactly len(clips) - 1 entries".to_string(),
+        ));
+    }
+    let lead_n = (lead * sr as f64).round().max(0.0) as usize;
+    let pause_n: Vec<usize> = pauses
+        .iter()
+        .map(|&p| (p * sr as f64).round().max(0.0) as usize)
+        .collect();
+    let tail_n = (tail * sr as f64).round().max(0.0) as usize;
+    let total = lead_n
+        + clips.iter().map(|c| c.len()).sum::<usize>()
+        + pause_n.iter().sum::<usize>()
+        + tail_n;
+
+    let mut out = if room_tone {
+        let floor_db = estimate_ambient_floor_db(clips, sr);
+        make_room_tone(total, sr, floor_db, 42)
+    } else {
+        vec![0.0_f32; total]
+    };
+
+    let fade = if room_tone {
+        (sr as f64 * 0.018) as usize
+    } else {
+        0
+    };
+    let mut spans = Vec::with_capacity(clips.len());
+    let mut pos = lead_n;
+
+    for (i, clip) in clips.iter().enumerate() {
+        if room_tone && !clip.is_empty() {
+            let f = fade.min(clip.len() / 4);
+            for (k, &sample) in clip.iter().enumerate() {
+                let mut gain = 1.0_f32;
+                if f > 1 {
+                    if k < f {
+                        let t = PI * (k as f64) / ((f - 1) as f64);
+                        gain = (0.5 * (1.0 - t.cos())) as f32;
+                    } else if k >= clip.len() - f {
+                        let rk = clip.len() - 1 - k;
+                        let t = PI * (rk as f64) / ((f - 1) as f64);
+                        gain = (0.5 * (1.0 - t.cos())) as f32;
+                    }
+                }
+                out[pos + k] += sample * gain;
+            }
+        } else {
+            out[pos..pos + clip.len()].copy_from_slice(clip);
+        }
+        spans.push((pos as f64 / sr as f64, (pos + clip.len()) as f64 / sr as f64));
+        pos += clip.len();
+        if let Some(&pn) = pause_n.get(i) {
+            pos += pn;
+        }
+    }
+    Ok((out, spans))
+}
+
 // ------------------------------------------------------------------ WAV & MP3
 
 pub fn write_wav(path: &Path, samples: &[f32], sr: u32) -> Result<()> {
