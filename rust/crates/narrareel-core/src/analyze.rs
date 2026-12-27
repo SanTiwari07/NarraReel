@@ -106,6 +106,42 @@ pub fn is_emoji(ch: char) -> bool {
         || matches!(cp, 0x2B50 | 0x2B55 | 0x231A | 0x231B | 0x203C | 0x2049)
 }
 
+fn script_counts(text: &str) -> [usize; 4] {
+    // [en, hi, ta, ru]
+    let mut c = [0usize; 4];
+    for ch in text.chars() {
+        if !is_letter(ch) {
+            continue;
+        }
+        if ch.is_ascii() || ('\u{00C0}'..='\u{024F}').contains(&ch) {
+            c[0] += 1;
+        } else if ('\u{0900}'..='\u{097F}').contains(&ch) {
+            c[1] += 1;
+        } else if ('\u{0B80}'..='\u{0BFF}').contains(&ch) {
+            c[2] += 1;
+        } else if ('\u{0400}'..='\u{04FF}').contains(&ch) {
+            c[3] += 1;
+        }
+    }
+    c
+}
+
+pub fn detect_language(text: &str) -> String {
+    let counts = script_counts(text);
+    let keys = ["en", "hi", "ta", "ru"];
+    let mut best_idx = 0usize;
+    for i in 1..4 {
+        if counts[i] > counts[best_idx] {
+            best_idx = i;
+        }
+    }
+    if counts[best_idx] == 0 {
+        "unknown".to_string()
+    } else {
+        keys[best_idx].to_string()
+    }
+}
+
 fn strip_emphasis(text: &str) -> (String, Vec<(usize, usize)>, Vec<usize>) {
     let mut spans = Vec::new();
     let mut removed = Vec::new();
@@ -308,6 +344,253 @@ pub fn spoken_char_count(tokens: &[Token]) -> usize {
         .flat_map(|t| t.text.chars())
         .filter(|&ch| ch.is_alphanumeric() || is_combining_mark(ch))
         .count()
+}
+
+pub fn analyze_script(raw: &str) -> ScriptAnalysis {
+    let norm = normalize_text(raw);
+    let (no_tags, raw_cues) = director::strip_director_tags(&norm);
+    let director_tag_count = raw_cues.len();
+    let (text, emphasis_spans, removed_stars) = strip_emphasis(&no_tags);
+    let cues = shift_cues(raw_cues, &removed_stars);
+
+    let b2c = byte_to_char_map(&text);
+    let segs = merge_fragments(&text, segments(&text));
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut sentences: Vec<Sentence> = Vec::new();
+
+    let mut active_mood: Option<String> = None;
+    let mut last_para: Option<usize> = None;
+    let mut cue_idx = 0usize;
+
+    for (seg_i, seg) in segs.iter().enumerate() {
+        let seg_start_c = b2c[seg.start_byte];
+        let seg_end_c = b2c[seg.end_byte];
+
+        if last_para.map(|p| p != seg.para).unwrap_or(false) {
+            active_mood = None;
+        }
+        last_para = Some(seg.para);
+
+        while cue_idx < cues.len() && cues[cue_idx].pos <= seg_start_c {
+            if cues[cue_idx].kind == CueKind::Mood {
+                active_mood = if cues[cue_idx].value == "neutral" {
+                    None
+                } else {
+                    Some(cues[cue_idx].value.clone())
+                };
+            }
+            cue_idx += 1;
+        }
+
+        let mut seg_mood = active_mood.clone();
+        let mut pause_after: Option<f64> = None;
+        for c in &cues {
+            if c.pos > seg_start_c && c.pos <= seg_end_c {
+                match c.kind {
+                    CueKind::Mood => {
+                        active_mood = if c.value == "neutral" {
+                            None
+                        } else {
+                            Some(c.value.clone())
+                        };
+                        seg_mood = active_mood.clone();
+                    }
+                    CueKind::Pause => {
+                        pause_after = c.value.parse().ok();
+                    }
+                    CueKind::Reaction => {}
+                }
+            }
+        }
+        for c in &cues {
+            if c.kind == CueKind::Pause && c.pos >= seg_end_c && c.pos <= seg_end_c + 2 {
+                pause_after = c.value.parse().ok();
+            }
+        }
+
+        let sidx = sentences.len();
+        let t_start = tokens.len();
+        let mut pending_prefix = String::new();
+        let raw_seg = &text[seg.start_byte..seg.end_byte];
+
+        for m in NON_WS_RE.find_iter(raw_seg) {
+            let s_c = b2c[seg.start_byte + m.start()];
+            let e_c = b2c[seg.start_byte + m.end()];
+            let raw_tok = m.as_str();
+            if !is_wordlike(raw_tok) {
+                if tokens.len() > t_start {
+                    if let Some(prev) = tokens.last_mut() {
+                        prev.text = format!("{} {raw_tok}", prev.text);
+                        prev.end_char = e_c;
+                    }
+                } else {
+                    pending_prefix.push_str(raw_tok);
+                    pending_prefix.push(' ');
+                }
+                continue;
+            }
+            let tok_text = format!("{pending_prefix}{raw_tok}");
+            pending_prefix.clear();
+            let emphasis = emphasis_spans.iter().any(|&(a, b)| s_c >= a && s_c < b);
+            tokens.push(Token {
+                text: tok_text,
+                norm: fold(raw_tok),
+                start_char: s_c,
+                end_char: e_c,
+                sentence_idx: sidx,
+                emphasis,
+            });
+        }
+
+        if tokens.len() == t_start {
+            continue;
+        }
+
+        let clean_seg = raw_seg.replace('\n', " ").trim().to_string();
+        let next_start_c = segs.get(seg_i + 1).map(|ns| b2c[ns.start_byte]);
+        let trailing_space = text.as_bytes().get(seg.end_byte) == Some(&b' ');
+        let is_trailing_gap = trailing_space && next_start_c != Some(seg_end_c + 1);
+        let react_end = if is_trailing_gap {
+            seg_end_c + 1
+        } else {
+            seg_end_c
+        };
+        let tts_text = director::inject_reactions(raw_seg, seg_start_c, react_end, &cues)
+            .map(|t| t.replace('\n', " ").trim().to_string());
+
+        sentences.push(Sentence {
+            idx: sidx,
+            text: clean_seg,
+            paragraph_idx: seg.para,
+            token_start: t_start,
+            token_end: tokens.len(),
+            ends_paragraph: false,
+            mood: seg_mood,
+            pause_after,
+            tts_text,
+        });
+    }
+
+    // Re-number paragraphs densely and mark paragraph endings.
+    let para_ids: BTreeSet<usize> = sentences.iter().map(|s| s.paragraph_idx).collect();
+    let remap: HashMap<usize, usize> = para_ids
+        .iter()
+        .enumerate()
+        .map(|(new, &old)| (old, new))
+        .collect();
+    let n_sent = sentences.len();
+    for i in 0..n_sent {
+        sentences[i].paragraph_idx = remap[&sentences[i].paragraph_idx];
+    }
+    for i in 0..n_sent {
+        sentences[i].ends_paragraph =
+            i + 1 >= n_sent || sentences[i + 1].paragraph_idx != sentences[i].paragraph_idx;
+    }
+
+    let word_count = tokens.len();
+    let char_count = spoken_char_count(&tokens);
+    let language_hint = detect_language(&text);
+    let mut analysis = ScriptAnalysis {
+        text,
+        language_hint,
+        tokens,
+        sentences,
+        word_count,
+        char_count,
+        paragraph_count: para_ids.len(),
+        warnings: Vec::new(),
+        director_tags: director_tag_count,
+    };
+    analysis.warnings = collect_warnings(&analysis);
+    analysis
+}
+
+fn collect_warnings(a: &ScriptAnalysis) -> Vec<ScriptWarning> {
+    let mut out = Vec::new();
+    for s in &a.sentences {
+        let n = s.token_end - s.token_start;
+        if n > LONG_SENTENCE_WORDS {
+            out.push(ScriptWarning {
+                code: "long_sentence".to_string(),
+                sentence_idx: Some(s.idx),
+                message: format!(
+                    "Sentence {} has {n} words. Long sentences sound rushed and make captions harder to read. Consider splitting it.",
+                    s.idx + 1
+                ),
+            });
+        }
+    }
+    if a.text.chars().any(is_digit_char) {
+        out.push(ScriptWarning {
+            code: "contains_numbers".to_string(),
+            sentence_idx: None,
+            message: "Numbers may be read differently than you expect. Preview the voice to check."
+                .to_string(),
+        });
+    }
+    if URL_RE.is_match(&a.text) {
+        out.push(ScriptWarning {
+            code: "contains_url_or_email".to_string(),
+            sentence_idx: None,
+            message: "URLs and email addresses are read out letter by letter. Consider spelling them out."
+                .to_string(),
+        });
+    }
+    if a.text.chars().any(|c| SYMBOLS.contains(c)) {
+        out.push(ScriptWarning {
+            code: "contains_symbols".to_string(),
+            sentence_idx: None,
+            message: "Symbols like $ % & @ may be read oddly. Preview the voice to check."
+                .to_string(),
+        });
+    }
+    if a.text.chars().any(is_emoji) {
+        out.push(ScriptWarning {
+            code: "contains_emoji".to_string(),
+            sentence_idx: None,
+            message: "Emoji are usually skipped by voices and may not render in captions."
+                .to_string(),
+        });
+    }
+    if a.word_count > VERY_LONG_SCRIPT_WORDS {
+        out.push(ScriptWarning {
+            code: "very_long_script".to_string(),
+            sentence_idx: None,
+            message: format!("{} words is a long script. Generation may take a while.", a.word_count),
+        });
+    }
+    let counts = script_counts(&a.text);
+    let names = [
+        ("Hindi (Devanagari)", counts[1]),
+        ("Tamil", counts[2]),
+        ("Cyrillic", counts[3]),
+        ("Latin", counts[0]),
+    ];
+    let present: Vec<&str> = names
+        .iter()
+        .filter(|&&(_, c)| c > 0)
+        .map(|&(n, _)| n)
+        .collect();
+    if present.len() > 1 {
+        let mixed = format!(
+            "{} and {}",
+            present[..present.len() - 1].join(", "),
+            present[present.len() - 1]
+        );
+        let coverage = if present.len() == 2 {
+            "both"
+        } else {
+            "all of them"
+        };
+        out.push(ScriptWarning {
+            code: "mixed_scripts".to_string(),
+            sentence_idx: None,
+            message: format!(
+                "Your script mixes {mixed} text. Pick a voice and font that cover {coverage}."
+            ),
+        });
+    }
+    out
 }
 
 // ------------------------------------------------------------------ synthesis units
