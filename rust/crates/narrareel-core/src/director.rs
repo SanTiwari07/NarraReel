@@ -471,3 +471,63 @@ pub fn expressive_pause_default(
     let bonus = transition_pause_bonus(mood, next_mood);
     ((base + bonus).min(1.10) * 1000.0).round() / 1000.0
 }
+
+pub fn build_performance_plan(analysis: &ScriptAnalysis, emotion_ref: Option<&str>) -> Vec<BeatPlan> {
+    let units = synthesis_units(analysis, 60, true, 34);
+    // Load emotion reference manifest ONCE instead of once per beat!
+    let refs_map: BTreeMap<String, EmotionReference> = if emotion_ref.is_some() {
+        list_emotion_references()
+            .into_iter()
+            .map(|r| (r.emotion.clone(), r))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let mut out = Vec::with_capacity(units.len());
+    for (i, u) in units.iter().enumerate() {
+        let nxt = units.get(i + 1);
+        let profile = get_mood_profile(u.mood.as_deref());
+        let resolved_ref = emotion_ref.and_then(|spec| {
+            resolve_emotion_reference_with_map(Some(spec), u.mood.as_deref(), true, &refs_map)
+        });
+        let pause_after_s = if let Some(n) = nxt {
+            expressive_pause_default(
+                &u.text,
+                u.mood.as_deref(),
+                u.ends_paragraph,
+                u.pause_after,
+                n.mood.as_deref(),
+            )
+        } else {
+            0.0
+        };
+        let reactions = u
+            .tts_text
+            .as_deref()
+            .map(|t| {
+                BRACKET_RE
+                    .find_iter(t)
+                    .map(|m| m.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let emphasis = u
+            .emphasis_indices
+            .iter()
+            .filter_map(|&idx| analysis.tokens.get(idx).map(|tok| tok.text.clone()))
+            .collect();
+        out.push(BeatPlan {
+            beat: i + 1,
+            text: u.text.clone(),
+            mood: u.mood.clone().unwrap_or_else(|| "neutral".to_string()),
+            transition_after: nxt.map(|n| n.mood != u.mood).unwrap_or(false),
+            pause_after_s,
+            tempo: profile.tempo,
+            gain_db: profile.gain_db,
+            reactions,
+            emphasis,
+            emotion_reference: resolved_ref.map(|r| r.emotion),
+        });
+    }
+    out
+}
