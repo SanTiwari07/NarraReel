@@ -47,6 +47,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// List voices as <engine>:<voice> references you can pass to --voice.
+    Voices {
+        /// Filter by engine: edge, kokoro, ollama, chatterbox or qwen
+        #[arg(long)]
+        engine: Option<String>,
+        /// Language prefix, e.g. en, en-US, hi
+        #[arg(long)]
+        lang: Option<String>,
+        /// Machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Count words, estimate narration length and plan how to hit a target.
     Analyze {
         /// Script file ('-' reads stdin)
@@ -70,6 +83,24 @@ enum Commands {
         #[arg(long, default_value = "auto")]
         emotion_ref: String,
         /// Machine-readable beat plan
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// List caption fonts (use the id with --font).
+    Fonts {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// List caption style presets (use the id with --style).
+    Styles {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// List video formats (use the id with --format).
+    Formats {
         #[arg(long)]
         json: bool,
     },
@@ -111,6 +142,51 @@ fn run(cli: Cli) -> Result<i32> {
     }
 
     match cli.command {
+        Commands::Voices {
+            engine,
+            lang,
+            json: json_out,
+        } => {
+            let backend = SpeechBackend::new();
+            let found = backend.voices(engine.as_deref(), lang.as_deref(), &[])?;
+            backend.shutdown();
+            if json_out {
+                let items: Vec<Value> = found
+                    .iter()
+                    .map(|v| {
+                        let mut val = serde_json::to_value(v).unwrap_or(json!({}));
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.insert("ref".into(), Value::String(v.voice_ref()));
+                        }
+                        val
+                    })
+                    .collect();
+                emit_json(&items)?;
+                return Ok(0);
+            }
+            if found.is_empty() {
+                println!("No voices found.");
+                return Ok(0);
+            }
+            println!(
+                "{:<38} {:<22} {:<8} {:<8} {:<6} OFFLINE",
+                "VOICE", "NAME", "LANG", "GENDER", "ACCENT"
+            );
+            for v in &found {
+                let short_name: String = v.name.chars().take(22).collect();
+                println!(
+                    "{:<38} {:<22} {:<8} {:<8} {:<6} {}",
+                    v.voice_ref(),
+                    short_name,
+                    v.language,
+                    v.gender,
+                    v.accent.as_deref().unwrap_or("-"),
+                    if v.offline { "yes" } else { "no" }
+                );
+            }
+            Ok(0)
+        }
+
         Commands::Analyze {
             script,
             voice,
@@ -213,6 +289,58 @@ fn run(cli: Cli) -> Result<i32> {
                     };
                     println!("    -- pause {:.2}s{turn} --", b.pause_after_s);
                 }
+            }
+            Ok(0)
+        }
+
+        Commands::Fonts { json: json_out } => {
+            let found = captions::list_fonts(None)?;
+            if json_out {
+                emit_json(&found)?;
+                return Ok(0);
+            }
+            println!("{:<30} {:<24} {:<10} TAGS", "ID", "FAMILY", "LICENSE");
+            for f in &found {
+                let short: String = f.name.chars().take(24).collect();
+                println!(
+                    "{:<30} {:<24} {:<10} {}",
+                    f.id,
+                    short,
+                    f.license,
+                    f.tags.join(", ")
+                );
+            }
+            Ok(0)
+        }
+
+        Commands::Styles { json: json_out } => {
+            let found = captions::list_styles()?;
+            if json_out {
+                emit_json(&found)?;
+                return Ok(0);
+            }
+            for s in &found {
+                println!(
+                    "{:<18} {:<20} font {}, {} words/caption",
+                    s.id, s.name, s.font.id, s.layout.words_per_chunk
+                );
+            }
+            Ok(0)
+        }
+
+        Commands::Formats { json: json_out } => {
+            let found = captions::list_formats()?;
+            if json_out {
+                emit_json(&found)?;
+                return Ok(0);
+            }
+            for f in &found {
+                let size = if f.is_video() {
+                    format!("{}x{}", f.width.unwrap_or(0), f.height.unwrap_or(0))
+                } else {
+                    "audio only".to_string()
+                };
+                println!("{:<10} {:<28} {size}", f.id, f.name);
             }
             Ok(0)
         }
