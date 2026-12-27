@@ -821,3 +821,168 @@ pub fn speak_analysis(
         pause_scale: scale,
     })
 }
+
+pub fn preview_audio(
+    script: &str,
+    voice: &VoiceSelection,
+    max_sentences: usize,
+    backend: &SpeechBackend,
+) -> Result<Vec<f32>> {
+    let mut voice_clean = voice.clone();
+    voice_clean.validate()?;
+    let analysis = analyze_script(script);
+    if analysis.word_count == 0 {
+        return Err(NarraReelError::Script(
+            "Your script is empty. Paste or type some text first.".into(),
+        ));
+    }
+    let meta = backend.voice_meta(&voice_clean)?;
+    let expressive =
+        voice_clean.expressive || voice_clean.emotion_ref.is_some() || analysis.director_tags > 0;
+    let units: Vec<SynthUnit> = synthesis_units(&analysis, 60, expressive, 34)
+        .into_iter()
+        .filter(|u| u.sentence_idx < max_sentences)
+        .take(max_sentences)
+        .collect();
+    let cache = SentenceCache::new(None, true);
+    let clips = synthesize_units(
+        backend,
+        &voice_clean,
+        &meta,
+        &units,
+        Some(&cache),
+        expressive,
+        0.0,
+        1.0,
+        None,
+        None,
+    )?;
+    let (_, pauses, _) = duration::pause_layout(&analysis, &units, 1.0, expressive);
+    let slices: Vec<&[f32]> = clips.iter().map(|c| c.samples.as_slice()).collect();
+    let (out, _) = audio::assemble(&slices, &pauses, 0.05, 0.15, SAMPLE_RATE, expressive)?;
+    if expressive {
+        Ok(out)
+    } else {
+        audio::apply_energy(&out, voice_clean.energy, SAMPLE_RATE)
+    }
+}
+
+pub fn preview_frame(
+    project: &ProjectConfig,
+    at: Option<f64>,
+    word_index: Option<usize>,
+) -> Result<Vec<u8>> {
+    let mut proj = project.clone();
+    proj.normalize_and_validate()?;
+    let fmt = captions::get_format(&proj.format)?;
+    if !fmt.is_video() {
+        return Err(NarraReelError::Script(
+            "Audio-only exports have no caption preview.".into(),
+        ));
+    }
+    let analysis = analyze_script(&proj.script);
+    if analysis.word_count == 0 {
+        return Err(NarraReelError::Script(
+            "Your script is empty. Paste or type some text first.".into(),
+        ));
+    }
+    let style = captions::resolve_style(
+        &proj.captions.preset,
+        Some(&proj.captions.overrides),
+        proj.captions.font.as_deref(),
+    )?;
+    let (cps, _) = duration::get_cps(Some(&proj.voice.voice_ref()), &analysis.language_hint);
+    let (words, total) = estimate_script_timings(
+        &analysis,
+        Some(cps),
+        proj.duration.speed.unwrap_or(proj.voice.speed),
+        proj.duration.pause_scale.unwrap_or(1.0),
+    );
+    let caps = build_captions(&words, &analysis, &style, &fmt, proj.captions.keep_emoji)?;
+    let at_s = if let Some(t) = at {
+        if !t.is_finite() || t < 0.0 {
+            return Err(NarraReelError::Script(
+                "Preview timestamp 'at' must be >= 0.".into(),
+            ));
+        }
+        t
+    } else if let Some(chunk) = caps
+        .chunks
+        .iter()
+        .find(|c| c.words.len() >= 2)
+        .or_else(|| caps.chunks.first())
+    {
+        let k = word_index.unwrap_or(1).min(chunk.words.len().saturating_sub(1));
+        chunk.words[k].start + 0.04
+    } else {
+        0.5
+    };
+
+    let mut hasher = Sha256::new();
+    hasher.update(caps.ass.as_bytes());
+    hasher.update(proj.format.as_bytes());
+    hasher.update(serde_json::to_string(&proj.background)?.as_bytes());
+    hasher.update(format!("{at_s:.3}").as_bytes());
+    if matches!(proj.background.kind.as_str(), "image" | "video") {
+        if let Some(ref bg_p) = proj.background.path {
+            if let Ok(meta) = fs::metadata(config::expand_tilde(bg_p)) {
+                hasher.update(meta.len().to_le_bytes());
+                if let Ok(mt) = meta
+                    .modified()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).map_err(|_| std::io::Error::other("time")))
+                {
+                    hasher.update(mt.as_nanos().to_le_bytes());
+                }
+            }
+        }
+    }
+    let key = format!("{:x}", hasher.finalize())[..16].to_string();
+
+    let previews_root = config::cache_dir().join("previews");
+    let folder = previews_root.join(&key);
+    let out = folder.join("preview.png");
+    if !out.is_file() {
+        fs::create_dir_all(&folder)?;
+        // Render in an isolated per-call temp dir to prevent concurrent write races on Windows.
+        let nonce = Uuid::new_v4().simple().to_string();
+        let tmp_dir = previews_root.join(format!(".tmp-{key}-{nonce}"));
+        fs::create_dir_all(&tmp_dir)?;
+        let res = (|| -> Result<Vec<u8>> {
+            fs::write(tmp_dir.join("captions.ass"), &caps.ass)?;
+            captions::copy_fonts_for_job(&[&caps.font], &tmp_dir.join("fonts"))?;
+            let ws = Workspace::new(tmp_dir.clone())?;
+            let (bg_type, bg_color, bg_file) = match proj.background.kind.as_str() {
+                "image" | "video" => (
+                    proj.background.kind.clone(),
+                    proj.background.color.clone(),
+                    prepare_background(&proj, &ws)?,
+                ),
+                "transparent" => ("solid".to_string(), "#5A6270".to_string(), None),
+                _ => (
+                    proj.background.kind.clone(),
+                    proj.background.color.clone(),
+                    None,
+                ),
+            };
+            let spec = RenderSpec {
+                width: fmt.width.unwrap_or(1080),
+                height: fmt.height.unwrap_or(1920),
+                fps: fmt.fps,
+                duration: total,
+                background: bg_type,
+                color: bg_color,
+                background_file: bg_file,
+                blur: proj.background.blur,
+                darken: proj.background.darken,
+                ..RenderSpec::default()
+            };
+            let tmp_png = render_frame(&tmp_dir, &spec, at_s, "preview.png")?;
+            let bytes = fs::read(&tmp_png)?;
+            let _ = fs::rename(&tmp_png, &out);
+            Ok(bytes)
+        })();
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return res;
+    }
+    Ok(fs::read(out)?)
+}
