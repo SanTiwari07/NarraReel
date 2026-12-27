@@ -1,5 +1,5 @@
 import { personalEngine } from '../lib/delivery'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, voiceSampleUrl, watchJob } from '../api/client'
 import type { Voice } from '../api/types'
@@ -321,12 +321,12 @@ export function AiVoiceStep() {
     [available, lang, gender, search],
   )
 
-  const stopAudio = () => {
+  const stopAudio = useCallback(() => {
     const sample = audio.current
     audio.current = null
     sample?.pause()
     setPlaying(null)
-  }
+  }, [])
 
   const play = (v: Voice) => {
     if (playing === v.ref) return stopAudio()
@@ -347,6 +347,10 @@ export function AiVoiceStep() {
   }
 
   const shown = filtered.slice(0, limit)
+  const playingVisible = playing === null || shown.some((v) => v.ref === playing)
+  useEffect(() => {
+    if (!playingVisible) stopAudio()
+  }, [playingVisible, stopAudio])
 
   return (
     <div className="step">

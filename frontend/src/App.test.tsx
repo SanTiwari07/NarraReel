@@ -158,6 +158,22 @@ describe('voice and caption choices', () => {
       expect(screen.queryByRole('button', { name: /Show more voices/ })).not.toBeInTheDocument()
     })
 
+    it('stops a sample when search hides its controls and does not replay on clear', async () => {
+      const search = await openPicker()
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+      const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+      try {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Play a sample of Ava' })[0])
+        fireEvent.change(search, { target: { value: 'Libby' } })
+        expect(pause).toHaveBeenCalledTimes(1)
+        fireEvent.change(search, { target: { value: '' } })
+        expect(play).toHaveBeenCalledTimes(1)
+      } finally {
+        play.mockRestore()
+        pause.mockRestore()
+      }
+    })
+
     it('finds a voice by part of its voice ID', async () => {
       const search = await openPicker()
       fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'all' } })
