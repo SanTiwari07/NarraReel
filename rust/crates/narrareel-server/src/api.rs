@@ -192,6 +192,11 @@ impl JobRecord {
         })
     }
 
+    fn persist(&self) {
+        if let Some(ref ws) = self.workspace {
+            let _ = ws.write_json("job.json", &self.public());
+        }
+    }
 }
 
 pub(crate) type JobHandle = Arc<Mutex<JobRecord>>;
@@ -469,6 +474,85 @@ impl JobRunner {
         self.jobs.lock().ok()?.get(id).cloned()
     }
 
+    pub fn workspace_for(&self, job_id: &str) -> Option<PathBuf> {
+        // Strict single-component job_id validation (blocks ".", "..", "/", "\\").
+        if job_id.is_empty()
+            || !job_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        {
+            return None;
+        }
+        if let Some(handle) = self.get(job_id) {
+            if let Ok(rec) = handle.lock() {
+                if let Some(ref ws) = rec.workspace {
+                    return Some(ws.path.clone());
+                }
+            }
+        }
+        let base = self.jobs_base.clone().unwrap_or_else(config::jobs_dir);
+        let p = base.join(job_id);
+        let (Ok(canon_p), Ok(canon_b)) = (p.canonicalize(), base.canonicalize()) else {
+            return None;
+        };
+        if canon_p.is_dir() && canon_p != canon_b && canon_p.starts_with(&canon_b) {
+            Some(canon_p)
+        } else {
+            None
+        }
+    }
+
+    pub fn recent(&self, limit: usize) -> Vec<Value> {
+        let mut seen: HashMap<String, Value> = HashMap::new();
+        if let Ok(map) = self.jobs.lock() {
+            for (id, h) in map.iter() {
+                if let Ok(rec) = h.lock() {
+                    if rec.kind == "video" {
+                        seen.insert(id.clone(), rec.public());
+                    }
+                }
+            }
+        }
+        let folders = pipeline::list_jobs(self.jobs_base.as_deref());
+        let cutoff = if limit > 0 && limit <= folders.len() {
+            folders[limit - 1]
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.chars().take(17).collect::<String>())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        for folder in folders {
+            let Some(name) = folder.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let prefix: String = name.chars().take(17).collect();
+            if !cutoff.is_empty() && prefix < cutoff {
+                break;
+            }
+            if seen.contains_key(name) {
+                continue;
+            }
+            let meta = folder.join("job.json");
+            if let Ok(raw) = fs::read_to_string(&meta) {
+                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                    seen.insert(name.to_string(), val);
+                }
+            }
+        }
+        let mut items: Vec<Value> = seen.into_values().collect();
+        items.sort_by(|a, b| {
+            let ca = a.get("created").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let cb = b.get("created").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let ia = a.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let ib = b.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            cb.total_cmp(&ca).then_with(|| ib.cmp(ia))
+        });
+        items.truncate(limit);
+        items
+    }
+
     pub fn shutdown(&self) {
         if let Ok(map) = self.jobs.lock() {
             for h in map.values() {
@@ -643,6 +727,11 @@ struct HealthResponse {
     align_available: bool,
     auth_required: bool,
     demo: bool,
+}
+
+#[derive(Deserialize)]
+struct RecentJobsQuery {
+    limit: Option<usize>,
 }
 
 // ------------------------------------------------------------------ Auth, Demo & Helpers
@@ -843,6 +932,44 @@ async fn install_engine_route(
         }),
     )?;
     Ok(Json(json!({"task_id": task_id})))
+}
+
+async fn recent_jobs_route(
+    State(state): State<AppState>,
+    ApiQuery(q): ApiQuery<RecentJobsQuery>,
+) -> ApiResult<Json<Vec<Value>>> {
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    let runner = Arc::clone(&state.runner);
+    let items = tokio::task::spawn_blocking(move || runner.recent(limit))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))?;
+    Ok(Json(items))
+}
+
+async fn job_status_route(
+    State(state): State<AppState>,
+    AxumPath(job_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let runner = Arc::clone(&state.runner);
+    let val = tokio::task::spawn_blocking(move || -> ApiResult<Value> {
+        if let Some(handle) = runner.get(&job_id) {
+            if let Ok(rec) = handle.lock() {
+                return Ok(rec.public());
+            }
+        }
+        if let Some(folder) = runner.workspace_for(&job_id) {
+            let meta = folder.join("job.json");
+            if let Ok(raw) = fs::read_to_string(&meta) {
+                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                    return Ok(val);
+                }
+            }
+        }
+        Err(ApiError::not_found("That job doesn't exist."))
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(val))
 }
 
 // ------------------------------------------------------------------ SPA static fallback
