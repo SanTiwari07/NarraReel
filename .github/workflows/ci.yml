@@ -9,6 +9,43 @@ permissions:
   contents: read
 
 jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install ffmpeg --version=9.0.2 -y --no-progress --allow-downgrade
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ffmpeg -version
+      - name: Rust workspace tests
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
+      - name: Rust release build
+        run: cargo build --release --manifest-path rust/Cargo.toml
+      - name: Native CLI smoke check (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./rust/target/release/narrareel --version
+          ./rust/target/release/narrareel doctor --fast --json
+      - name: Native CLI smoke check (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          .\rust\target\release\narrareel.exe --version
+          .\rust\target\release\narrareel.exe doctor --fast --json
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
