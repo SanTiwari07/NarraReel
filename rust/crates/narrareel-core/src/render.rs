@@ -236,3 +236,167 @@ pub fn build_command(spec: &RenderSpec, output: &str) -> Result<Vec<String>> {
     ]);
     Ok(args)
 }
+
+pub fn render(
+    job_dir: &Path,
+    spec: &RenderSpec,
+    output: &str,
+    progress: Option<&(dyn Fn(f64) + Sync)>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<PathBuf> {
+    if let Some(flag) = cancel {
+        if flag.load(Ordering::Relaxed) {
+            return Err(NarraReelError::Cancelled);
+        }
+    }
+    if !has_libass() {
+        return Err(NarraReelError::DependencyMissing(
+            "libass support in ffmpeg".to_string(),
+            "Captions need an ffmpeg build with the 'subtitles' filter. Windows: `winget install Gyan.FFmpeg`; macOS: `brew install ffmpeg`.".to_string(),
+        ));
+    }
+    let out_path = job_dir.join(output);
+    let _ = fs::remove_file(&out_path);
+    let args = build_command(spec, output)?;
+    let ff = find_ffmpeg()?;
+
+    let mut cmd = Command::new(ff);
+    cmd.args(["-hide_banner", "-nostdin", "-y"])
+        .args(&args)
+        .current_dir(job_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_no_window(&mut cmd);
+    let mut child = cmd.spawn()?;
+
+    // Drain stderr lossily so non-UTF-8 bytes never drop the pipe or truncate error output.
+    let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    let stderr_clone = Arc::clone(&stderr_tail);
+    let stderr_pipe = child.stderr.take();
+    let t_err = thread::spawn(move || {
+        if let Some(pipe) = stderr_pipe {
+            let mut reader = BufReader::new(pipe);
+            let mut buf = Vec::new();
+            while reader.read_until(b'\n', &mut buf).unwrap_or(0) > 0 {
+                let line = String::from_utf8_lossy(&buf)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string();
+                buf.clear();
+                if let Ok(mut tail) = stderr_clone.lock() {
+                    tail.push(line);
+                    if tail.len() > 60 {
+                        let drop_n = tail.len() - 60;
+                        tail.drain(0..drop_n);
+                    }
+                }
+            }
+        }
+    });
+
+    // Drain stdout progress in a dedicated thread; poll cancel/try_wait in parallel so cancel never blocks.
+    let latest_fraction = Arc::new(Mutex::new(0.0_f64));
+    let frac_clone = Arc::clone(&latest_fraction);
+    let dur = spec.duration;
+    let stdout_pipe = child.stdout.take();
+    let t_out = thread::spawn(move || {
+        if let Some(pipe) = stdout_pipe {
+            let mut reader = BufReader::new(pipe);
+            let mut buf = Vec::new();
+            while reader.read_until(b'\n', &mut buf).unwrap_or(0) > 0 {
+                let line = String::from_utf8_lossy(&buf);
+                let trimmed = line.trim();
+                if let Some(val) = trimmed
+                    .strip_prefix("out_time_us=")
+                    .or_else(|| trimmed.strip_prefix("out_time_ms="))
+                {
+                    if let Ok(micros) = val.parse::<f64>() {
+                        if dur > 0.0 {
+                            let f = (micros / 1_000_000.0 / dur).clamp(0.0, 1.0);
+                            if let Ok(mut guard) = frac_clone.lock() {
+                                *guard = f;
+                            }
+                        }
+                    }
+                }
+                buf.clear();
+            }
+        }
+    });
+
+    let mut cancelled = false;
+    let mut last_reported = -1.0_f64;
+    let status = loop {
+        if let Some(flag) = cancel {
+            if flag.load(Ordering::Relaxed) {
+                cancelled = true;
+                let _ = child.kill();
+                break child.wait()?;
+            }
+        }
+        if let Some(cb) = progress {
+            if let Ok(guard) = latest_fraction.lock() {
+                let f = *guard;
+                if (f - last_reported).abs() >= 0.01 {
+                    cb(f);
+                    last_reported = f;
+                }
+            }
+        }
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+
+    let _ = t_out.join();
+    let _ = t_err.join();
+
+    if cancelled || cancel.map(|f| f.load(Ordering::Relaxed)).unwrap_or(false) {
+        let _ = fs::remove_file(&out_path);
+        return Err(NarraReelError::Cancelled);
+    }
+    if !status.success() {
+        let lines = stderr_tail
+            .lock()
+            .map(|b| {
+                let start = b.len().saturating_sub(30);
+                b[start..].join("\n")
+            })
+            .unwrap_or_default();
+        return Err(NarraReelError::FFmpeg(format!(
+            "Rendering failed (ffmpeg exit {:?}).\n{lines}",
+            status.code()
+        )));
+    }
+    if let Some(cb) = progress {
+        cb(1.0);
+    }
+    Ok(out_path)
+}
+
+pub fn render_frame(job_dir: &Path, spec: &RenderSpec, at: f64, output: &str) -> Result<PathBuf> {
+    let mut frame_spec = spec.clone();
+    frame_spec.duration = at + 0.5;
+    frame_spec.audio = None;
+    let (bg_args, bg_filter) = bg_input(&frame_spec, frame_spec.duration)?;
+    let mut chain = Vec::new();
+    let trimmed = bg_filter.trim_start_matches(',');
+    if !trimmed.is_empty() {
+        chain.push(trimmed.to_string());
+    }
+    chain.push(subtitles_filter(&frame_spec));
+    let mut args = bg_args;
+    args.extend([
+        "-vf".into(),
+        chain.join(","),
+        "-ss".into(),
+        format!("{at:.3}"),
+        "-frames:v".into(),
+        "1".into(),
+        output.to_string(),
+    ]);
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_ffmpeg_with_timeout(&refs, None, Some(job_dir), Some(Duration::from_secs(60)))?;
+    Ok(job_dir.join(output))
+}
