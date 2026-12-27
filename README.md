@@ -20,7 +20,12 @@
 </p>
 
 <p align="center">
-  <sub>Three six-second videos made with NarraReel 2.2.1, each with its own voice and caption style. <a href="https://youtu.be/9aqRHCLlM5k">Watch a demo with sound</a></sub>
+  <sub>Three six-second videos made with NarraReel 2.2.1, each with its own voice and caption style.</sub>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/5HMjcHrFimQ"><strong>▶ Watch: I gave my AI voice clone 22 moods</strong></a> (1:29)<br>
+  New to NarraReel? <a href="https://youtu.be/9aqRHCLlM5k">See the intro video</a>
 </p>
 
 ## Quick start
