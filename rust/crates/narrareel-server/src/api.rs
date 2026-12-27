@@ -45,6 +45,116 @@ pub const MAX_FONT_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_CLONE_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_IMPORT_ZIP_BYTES: usize = 60 * 1024 * 1024;
 pub const MAX_BACKGROUND_BYTES: usize = 2 * 1024 * 1024 * 1024;
+#[derive(Debug)]
+pub struct ApiError {
+    pub status: StatusCode,
+    pub kind: String,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, kind: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            kind: kind.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn not_found(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, "HTTPError", msg)
+    }
+
+    pub fn forbidden(msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "HTTPError", msg)
+    }
+
+    pub fn unprocessable(kind: impl Into<String>, msg: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, kind, msg)
+    }
+}
+
+impl From<NarraReelError> for ApiError {
+    fn from(err: NarraReelError) -> Self {
+        let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
+        Self {
+            status,
+            kind: err.kind().to_string(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(json!({
+                "error": self.message,
+                "type": self.kind,
+                "details": Value::Null,
+            })),
+        )
+            .into_response()
+    }
+}
+
+type ApiResult<T> = std::result::Result<T, ApiError>;
+
+/// JSON extractor that returns structured NarraReel JSON errors instead of plain text.
+pub struct ApiJson<T>(pub T);
+
+impl<S, T> FromRequest<S> for ApiJson<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> std::result::Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(val)) => Ok(ApiJson(val)),
+            Err(rej) => {
+                let status = match rej {
+                    JsonRejection::JsonDataError(_) | JsonRejection::JsonSyntaxError(_) => {
+                        StatusCode::UNPROCESSABLE_ENTITY
+                    }
+                    _ => rej.status(),
+                };
+                Err(ApiError::new(status, "ValidationError", rej.body_text()))
+            }
+        }
+    }
+}
+
+/// Query extractor returning structured NarraReel JSON errors.
+pub struct ApiQuery<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for ApiQuery<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        match axum::extract::Query::<T>::from_request_parts(parts, state).await {
+            Ok(axum::extract::Query(val)) => Ok(ApiQuery(val)),
+            Err(rej) => Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "ValidationError",
+                match rej {
+                    QueryRejection::FailedToDeserializeQueryString(e) => e.body_text(),
+                    other => other.body_text(),
+                },
+            )),
+        }
+    }
+}
+
 // ------------------------------------------------------------------ App state & config
 
 #[derive(Clone, Default)]
