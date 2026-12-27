@@ -106,6 +106,57 @@ pub fn is_emoji(ch: char) -> bool {
         || matches!(cp, 0x2B50 | 0x2B55 | 0x231A | 0x231B | 0x203C | 0x2049)
 }
 
+fn strip_emphasis(text: &str) -> (String, Vec<(usize, usize)>, Vec<usize>) {
+    let mut spans = Vec::new();
+    let mut removed = Vec::new();
+    let mut out = String::with_capacity(text.len());
+    let mut last_byte = 0usize;
+    let mut clean_chars = 0usize;
+    let mut orig_chars = 0usize;
+
+    for cap in EMPHASIS_RE.captures_iter(text) {
+        let m = cap.get(0).unwrap();
+        let inner = cap.get(1).unwrap().as_str();
+        let prefix = &text[last_byte..m.start()];
+        let prefix_chars = prefix.chars().count();
+        out.push_str(prefix);
+        clean_chars += prefix_chars;
+        orig_chars += prefix_chars;
+
+        removed.push(orig_chars);
+        orig_chars += 1; // opening *
+
+        let inner_chars = inner.chars().count();
+        spans.push((clean_chars, clean_chars + inner_chars));
+        out.push_str(inner);
+        clean_chars += inner_chars;
+        orig_chars += inner_chars;
+
+        removed.push(orig_chars);
+        orig_chars += 1; // closing *
+
+        last_byte = m.end();
+    }
+    out.push_str(&text[last_byte..]);
+    (out, spans, removed)
+}
+
+fn shift_cues(cues: Vec<DirectorCue>, removed: &[usize]) -> Vec<DirectorCue> {
+    if cues.is_empty() || removed.is_empty() {
+        return cues;
+    }
+    cues.into_iter()
+        .map(|c| {
+            let delta = removed.iter().filter(|&&r| r < c.pos).count();
+            DirectorCue {
+                pos: c.pos.saturating_sub(delta),
+                kind: c.kind,
+                value: c.value,
+            }
+        })
+        .collect()
+}
+
 fn byte_to_char_map(s: &str) -> Vec<usize> {
     let mut map = vec![0usize; s.len() + 1];
     let mut ci = 0usize;
