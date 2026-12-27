@@ -690,7 +690,7 @@ def create_app(
         path = folder / name if folder else None
         if path is None or not path.is_file():
             raise HTTPException(404, "That file isn't available (yet).")
-        media = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        media = "text/vtt" if name == "captions.vtt" else mimetypes.guess_type(name)[0] or "application/octet-stream"
         filename = None
         if download:
             filename = name

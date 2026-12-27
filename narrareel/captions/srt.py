@@ -25,6 +25,8 @@ def _wrap_two_lines(text: str) -> str:
     if len(text) <= MAX_LINE_CHARS:
         return text
     words = text.split(" ")
+    if len(words) < 2:
+        return text
     best, best_diff = 0, None
     for i in range(1, len(words)):
         left, right = " ".join(words[:i]), " ".join(words[i:])

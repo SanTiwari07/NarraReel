@@ -53,6 +53,13 @@ def test_vtt_keeps_line_breaks_and_escapes_markup():
     assert "\n" in escape_vtt_text(wrapped)
 
 
+def test_vtt_keeps_long_unbroken_text_inside_the_cue():
+    text = "a" * 50
+    analysis = analyze_script(text)
+    vtt = build_vtt(analysis, _words(analysis))
+    assert vtt.splitlines()[4] == text
+
+
 def test_vtt_preserves_non_latin_text():
     analysis = analyze_script("नमस्ते दुनिया। Привет мир.")
     vtt = build_vtt(analysis, _words(analysis))

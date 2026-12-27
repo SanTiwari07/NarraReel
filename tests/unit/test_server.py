@@ -258,6 +258,7 @@ def test_job_lifecycle_sse_files_and_rerender(client):
     assert files["captions_vtt"] == "captions.vtt"
     vtt = client.get(f"/api/jobs/{job_id}/files/captions.vtt")
     assert vtt.status_code == 200
+    assert vtt.headers["content-type"].startswith("text/vtt")
     assert vtt.text.startswith("WEBVTT")
     assert "." in vtt.text.split("-->", 1)[0]
     words = client.get(f"/api/jobs/{job_id}/files/words.json").json()
