@@ -972,6 +972,82 @@ async fn job_status_route(
     Ok(Json(val))
 }
 
+async fn job_events_route(
+    State(state): State<AppState>,
+    AxumPath(job_id): AxumPath<String>,
+) -> ApiResult<Response> {
+    let handle = state.runner.get(&job_id).ok_or_else(|| {
+        ApiError::not_found("That job doesn't exist (the app may have been restarted).")
+    })?;
+    let notify = handle
+        .lock()
+        .map(|r| Arc::clone(&r.notify))
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", "Job lock error."))?;
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::result::Result<Event, Infallible>>(64);
+
+    tokio::spawn(async move {
+        let mut sent = 0usize;
+        loop {
+            // Register Notify waiter BEFORE locking & reading state so zero wakeups are ever lost!
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let (fresh, finished, end_payload) = {
+                let Ok(rec) = handle.lock() else {
+                    break;
+                };
+                let evs = rec.events[sent..].to_vec();
+                let fin = rec.finished();
+                let end_val = if fin { Some(rec.public()) } else { None };
+                (evs, fin, end_val)
+            };
+
+            for ev in fresh {
+                sent += 1;
+                if let Ok(data) = serde_json::to_string(&ev) {
+                    if tx
+                        .send(Ok(Event::default().event("progress").data(data)))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+
+            if finished {
+                let more = handle
+                    .lock()
+                    .map(|r| r.events.len() > sent)
+                    .unwrap_or(false);
+                if more {
+                    continue;
+                }
+                if let Some(payload) = end_payload {
+                    if let Ok(data) = serde_json::to_string(&payload) {
+                        let _ = tx.send(Ok(Event::default().event("end").data(data))).await;
+                    }
+                }
+                return;
+            }
+
+            notified.await;
+        }
+    });
+
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+    let mut resp = Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response();
+    resp.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    Ok(resp)
+}
+
 // ------------------------------------------------------------------ SPA static fallback
 
 async fn spa_fallback(State(state): State<AppState>, req: Request) -> Response {
