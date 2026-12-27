@@ -1,0 +1,22 @@
+[package]
+name = "narrareel-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum.workspace = true
+narrareel-core = { path = "../narrareel-core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower = { version = "0.5", features = ["util"] }
+tower-http.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3.15"
