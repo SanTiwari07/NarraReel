@@ -7,6 +7,100 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 
+// ------------------------------------------------------------------ SRT
+
+const SRT_MAX_LINE_CHARS: usize = 42;
+const SRT_MAX_CUE_CHARS: usize = SRT_MAX_LINE_CHARS * 2;
+const SRT_MAX_CUE_SECONDS: f64 = 6.0;
+const SRT_BREAK_GAP: f64 = 0.5;
+const SRT_HOLD: f64 = 0.15;
+
+pub fn srt_time(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let h = ms / 3_600_000;
+    let rem = ms % 3_600_000;
+    let m = rem / 60_000;
+    let rem = rem % 60_000;
+    let s = rem / 1000;
+    let ms = rem % 1000;
+    format!("{h:02}:{m:02}:{s:02},{ms:03}")
+}
+
+fn wrap_two_lines(text: &str) -> String {
+    if text.chars().count() <= SRT_MAX_LINE_CHARS {
+        return text.to_string();
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    if words.len() < 2 {
+        return text.to_string();
+    }
+    let mut best = 1usize;
+    let mut best_diff = usize::MAX;
+    for i in 1..words.len() {
+        let left = words[..i].join(" ").chars().count();
+        let right = words[i..].join(" ").chars().count();
+        let diff = left.abs_diff(right);
+        if diff < best_diff {
+            best = i;
+            best_diff = diff;
+        }
+    }
+    format!("{}\n{}", words[..best].join(" "), words[best..].join(" "))
+}
+
+pub fn build_srt(analysis: &ScriptAnalysis, words: &[WordTiming]) -> String {
+    let mut cues: Vec<Vec<&WordTiming>> = Vec::new();
+    let mut current: Vec<&WordTiming> = Vec::new();
+    for w in words {
+        if let Some(&prev) = current.last() {
+            let same_sentence = analysis
+                .tokens
+                .get(w.token_idx)
+                .map(|t| t.sentence_idx)
+                == analysis.tokens.get(prev.token_idx).map(|t| t.sentence_idx);
+            let cur_len = current
+                .iter()
+                .map(|x| x.text.chars().count())
+                .sum::<usize>()
+                + current.len()
+                + w.text.chars().count();
+            let too_long =
+                cur_len > SRT_MAX_CUE_CHARS || (w.end - current[0].start) > SRT_MAX_CUE_SECONDS;
+            if !same_sentence || (w.start - prev.end) > SRT_BREAK_GAP || too_long {
+                cues.push(current);
+                current = Vec::new();
+            }
+        }
+        current.push(w);
+    }
+    if !current.is_empty() {
+        cues.push(current);
+    }
+
+    let mut blocks = Vec::with_capacity(cues.len());
+    for (i, cue) in cues.iter().enumerate() {
+        let start = cue[0].start;
+        let mut end = cue.last().unwrap().end + SRT_HOLD;
+        if let Some(next) = cues.get(i + 1) {
+            end = end.min(next[0].start);
+        }
+        end = end.max(start + 0.2);
+        let text = cue
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        blocks.push(format!(
+            "{}\n{} --> {}\n{}\n",
+            i + 1,
+            srt_time(start),
+            srt_time(end),
+            wrap_two_lines(&text)
+        ));
+    }
+    blocks.join("\n")
+}
+
 // ------------------------------------------------------------------ formats, styles, fonts
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
