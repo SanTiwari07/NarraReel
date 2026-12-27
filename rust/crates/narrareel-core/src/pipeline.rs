@@ -867,6 +867,20 @@ pub fn preview_audio(
     }
 }
 
+fn narration_key(project: &ProjectConfig, meta: &VoiceMeta, loudness: f64) -> String {
+    let payload = serde_json::json!([
+        project.script,
+        project.voice,
+        project.duration,
+        loudness,
+        meta.engine_version,
+        meta.voice_key,
+    ]);
+    let mut h = Sha256::new();
+    h.update(payload.to_string().as_bytes());
+    format!("{:x}", h.finalize())
+}
+
 pub fn preview_frame(
     project: &ProjectConfig,
     at: Option<f64>,
