@@ -106,7 +106,7 @@ If `ffprobe` is not on your `PATH`, NarraReel looks for it next to that file. Ad
 
 ## Building the native Rust binary (recommended)
 
-NarraReel 2.2.0 ships a native Rust CLI, core pipeline, Axum web server, and built-in MCP server (`rust/`). Install the stable Rust toolchain via [rustup](https://rustup.rs/):
+NarraReel 2.2.1 ships a native Rust CLI, core pipeline, Axum web server, and built-in MCP server (`rust/`). Install the stable Rust toolchain via [rustup](https://rustup.rs/):
 
 ```bash
 # macOS / Linux

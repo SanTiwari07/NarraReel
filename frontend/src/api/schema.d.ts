@@ -1037,7 +1037,7 @@ export interface components {
         ProjectConfig: {
             /**
              * Narrareel Version
-             * @default 2.2.0
+             * @default 2.2.1
              */
             narrareel_version: string;
             /** Script */

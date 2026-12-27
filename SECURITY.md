@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes go into the latest release (`2.2.0`) and the `main` branch.
+Security fixes go into the latest release (`2.2.1`) and the `main` branch.
 
 ## Reporting a vulnerability
 

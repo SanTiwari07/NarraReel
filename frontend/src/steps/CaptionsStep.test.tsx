@@ -107,7 +107,7 @@ beforeEach(() => {
   useCatalog.setState({
     loaded: true,
     error: null,
-    health: { version: '2.2.0', ffmpeg: true, libass: true, align_available: false, auth_required: false, demo: false },
+    health: { version: '2.2.1', ffmpeg: true, libass: true, align_available: false, auth_required: false, demo: false },
     formats: [REELS_FORMAT],
     styles: [BOLD_POP],
     fonts: [INTER_FONT],

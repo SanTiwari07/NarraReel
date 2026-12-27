@@ -5,14 +5,14 @@ Run the read-only hardware check on the user's computer first. Ask their goal, r
 one voice option, then ask for a destination. Skip answers already given. Use the setup
 helper from main, verify the result and leave existing installations and profiles intact.
 
-NarraReel **2.2.0** uses a **hybrid Rust + Python ML sidecar + React/TypeScript** architecture. Read this guide before modifying code, running commands, or invoking NarraReel tools.
+NarraReel **2.2.1** uses a **hybrid Rust + Python ML sidecar + React/TypeScript** architecture. Read this guide before modifying code, running commands, or invoking NarraReel tools.
 
 ---
 
 ## 1. Architecture at a Glance
 
 ```text
-rust/                                   # Primary native runtime (Cargo workspace, version 2.2.0)
+rust/                                   # Primary native runtime (Cargo workspace, version 2.2.1)
 ├── Cargo.toml                          # Workspace manifest & shared crate versions
 └── crates/
     ├── narrareel-core/                 # Script analysis, conversational director, emotion refs,

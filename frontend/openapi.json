@@ -3,7 +3,7 @@
   "info": {
     "title": "NarraReel",
     "description": "Script in, Reel out. Local API behind the NarraReel web app.",
-    "version": "2.2.0"
+    "version": "2.2.1"
   },
   "paths": {
     "/api/health": {
@@ -2663,7 +2663,7 @@
           "narrareel_version": {
             "type": "string",
             "title": "Narrareel Version",
-            "default": "2.2.0"
+            "default": "2.2.1"
           },
           "script": {
             "type": "string",

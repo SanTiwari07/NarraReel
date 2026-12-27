@@ -86,7 +86,7 @@ This installs the Python version of the editor and command line. Use the guided 
 <details>
 <summary><b>Docker</b></summary>
 
-Run the published image, then open the link it prints. Use `:2.2.0` instead of `:latest` to stay on one version.
+Run the published image, then open the link it prints. Use `:2.2.1` instead of `:latest` to stay on one version.
 
 ```bash
 docker run -p 127.0.0.1:8765:8765 -v narrareel-data:/data ghcr.io/santiwari07/narrareel:latest
@@ -290,7 +290,7 @@ For a captioned vertical video, run `narrareel make script.txt --voice chatterbo
 
 **Privacy.** Keep media, transcripts, consent records and diagnostic output out of commits and remote prompts. The standalone CLI defaults to Edge, an online service. The guided editor and MCP configuration use your setup choice for new projects. Choose a local engine explicitly for private text. If an agent is cloud-backed, review what its terminal and file tools may send to its provider.
 
-**Integration status.** NarraReel 2.2.0 bundles the native Rust CLI, built-in stdio MCP server (`narrareel mcp`), and local Axum web app (with Python CLI/FastAPI fallback). There is no public `npx narrareel` installer or external skill registry package yet. Supported voice engines are Chatterbox, Chatterbox Turbo, optional Qwen3-TTS 0.6B Base, Edge (with `MultilingualNeural` voices), Kokoro and Ollama speech.
+**Integration status.** NarraReel 2.2.1 bundles the native Rust CLI, built-in stdio MCP server (`narrareel mcp`), and local Axum web app (with Python CLI/FastAPI fallback). There is no public `npx narrareel` installer or external skill registry package yet. Supported voice engines are Chatterbox, Chatterbox Turbo, optional Qwen3-TTS 0.6B Base, Edge (with `MultilingualNeural` voices), Kokoro and Ollama speech.
 
 ### Local English narration with Qwen
 
