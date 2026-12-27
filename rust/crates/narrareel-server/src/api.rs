@@ -815,6 +815,79 @@ struct QwenTranscriptRequest {
 }
 
 #[derive(Deserialize)]
+struct AnalyzeRequest {
+    text: String,
+    #[serde(default)]
+    voice: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SentenceInfo {
+    idx: usize,
+    text: String,
+    words: usize,
+    seconds: f64,
+    paragraph_idx: usize,
+}
+
+#[derive(Serialize)]
+struct AnalyzeResponse {
+    word_count: usize,
+    char_count: usize,
+    sentence_count: usize,
+    paragraph_count: usize,
+    language_hint: String,
+    warnings: Vec<ScriptWarning>,
+    sentences: Vec<SentenceInfo>,
+    estimate: DurationEstimate,
+    cps: f64,
+    director_tags: usize,
+}
+
+#[derive(Deserialize)]
+struct PlanRequest {
+    text: String,
+    #[serde(default)]
+    voice: Option<String>,
+    #[serde(default)]
+    target_seconds: Option<f64>,
+    #[serde(default)]
+    target: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PlanResponse {
+    plan: DurationPlan,
+    cps: f64,
+}
+
+#[derive(Deserialize)]
+struct ParseDurationRequest {
+    text: String,
+}
+
+#[derive(Serialize)]
+struct ParseDurationResponse {
+    seconds: f64,
+    formatted: String,
+}
+
+#[derive(Deserialize)]
+struct VoicePreviewRequest {
+    text: String,
+    voice: VoiceSelection,
+}
+
+#[derive(Deserialize)]
+struct FramePreviewRequest {
+    project: ProjectConfig,
+    #[serde(default)]
+    at: Option<f64>,
+    #[serde(default)]
+    word_index: Option<usize>,
+}
+
+#[derive(Deserialize)]
 struct RecentJobsQuery {
     limit: Option<usize>,
 }
@@ -1547,6 +1620,141 @@ async fn list_emotion_refs() -> ApiResult<Json<Value>> {
     .await
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))?;
     Ok(Json(Value::Array(items)))
+}
+
+// ------------------------------------------------------------------ Script Analysis & Planning
+
+async fn analyze_route(ApiJson(req): ApiJson<AnalyzeRequest>) -> Json<AnalyzeResponse> {
+    let a = analyze_script(&req.text);
+    let (cps, basis) = duration::get_cps(req.voice.as_deref(), &a.language_hint);
+    let est = duration::estimate(&a, Some(cps), 1.0, 1.0, basis);
+    let sentences: Vec<SentenceInfo> = a
+        .sentences
+        .iter()
+        .map(|s| {
+            let toks = &a.tokens[s.token_start..s.token_end];
+            let chars = spoken_char_count(toks);
+            SentenceInfo {
+                idx: s.idx,
+                text: s.text.clone(),
+                words: toks.len(),
+                seconds: chars as f64 / cps,
+                paragraph_idx: s.paragraph_idx,
+            }
+        })
+        .collect();
+    Json(AnalyzeResponse {
+        word_count: a.word_count,
+        char_count: a.char_count,
+        sentence_count: a.sentences.len(),
+        paragraph_count: a.paragraph_count,
+        language_hint: a.language_hint,
+        warnings: a.warnings,
+        sentences,
+        estimate: est,
+        cps,
+        director_tags: a.director_tags,
+    })
+}
+
+async fn plan_route(ApiJson(req): ApiJson<PlanRequest>) -> ApiResult<Json<PlanResponse>> {
+    let a = analyze_script(&req.text);
+    if a.word_count == 0 {
+        return Err(ApiError::from(NarraReelError::Script(
+            "Your script is empty. Paste or type some text first.".into(),
+        )));
+    }
+    let target = match req.target_seconds {
+        Some(t) => {
+            if !t.is_finite() || t <= 0.0 {
+                return Err(ApiError::unprocessable(
+                    "ValidationError",
+                    "target_seconds must be greater than zero.",
+                ));
+            }
+            Some(t)
+        }
+        None => match req.target.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(t_str) => Some(duration::parse_duration(t_str)?),
+            None => None,
+        },
+    };
+    let (cps, basis) = duration::get_cps(req.voice.as_deref(), &a.language_hint);
+    let p = duration::plan(&a, Some(cps), target, basis);
+    Ok(Json(PlanResponse { plan: p, cps }))
+}
+
+async fn parse_duration_route(
+    ApiJson(req): ApiJson<ParseDurationRequest>,
+) -> ApiResult<Json<ParseDurationResponse>> {
+    let seconds = duration::parse_duration(&req.text)?;
+    Ok(Json(ParseDurationResponse {
+        seconds,
+        formatted: duration::format_duration(seconds),
+    }))
+}
+
+// ------------------------------------------------------------------ Previews
+
+async fn preview_voice_route(
+    State(state): State<AppState>,
+    ApiJson(mut req): ApiJson<VoicePreviewRequest>,
+) -> ApiResult<Response> {
+    state.check_voice_engine(&req.voice.engine)?;
+    req.voice.validate()?;
+    emotion_refs::validate_http_emotion_ref(req.voice.emotion_ref.as_deref())?;
+    let backend = Arc::clone(&state.backend);
+    let bytes = tokio::task::spawn_blocking(move || -> narrareel_core::error::Result<Vec<u8>> {
+        let samples = pipeline::preview_audio(&req.text, &req.voice, 2, &backend)?;
+        let mut h = Sha256::new();
+        for &s in &samples {
+            h.update(s.to_le_bytes());
+        }
+        let key = format!("{:x}", h.finalize())[..12].to_string();
+        let folder = config::cache_dir().join("voice_previews");
+        fs::create_dir_all(&folder)?;
+        let mp3 = folder.join(format!("{key}.mp3"));
+        if mp3.is_file() {
+            return Ok(fs::read(&mp3)?);
+        }
+        let nonce = Uuid::new_v4().simple().to_string();
+        let tmp_wav = folder.join(format!(".tmp-{nonce}.wav"));
+        let tmp_mp3 = folder.join(format!(".tmp-{nonce}.mp3"));
+        let _wav_guard = TempFileGuard::new(tmp_wav.clone());
+        let mut mp3_guard = TempFileGuard::new(tmp_mp3.clone());
+        audio::write_wav(&tmp_wav, &samples, audio::SAMPLE_RATE)?;
+        audio::encode_mp3(&tmp_wav, &tmp_mp3, "128k")?;
+        let data = fs::read(&tmp_mp3)?;
+        if !mp3.is_file() && fs::rename(&tmp_mp3, &mp3).is_ok() {
+            mp3_guard.disarm();
+        }
+        Ok(data)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(([(header::CONTENT_TYPE, "audio/mpeg")], bytes).into_response())
+}
+
+async fn preview_frame_route(
+    State(state): State<AppState>,
+    ApiJson(req): ApiJson<FramePreviewRequest>,
+) -> ApiResult<Response> {
+    if let Some(t) = req.at {
+        if !t.is_finite() || t < 0.0 {
+            return Err(ApiError::unprocessable(
+                "ValidationError",
+                "at must be greater than or equal to 0.",
+            ));
+        }
+    }
+    emotion_refs::validate_http_emotion_ref(req.project.voice.emotion_ref.as_deref())?;
+    state.check_background(&req.project)?;
+    let png = tokio::task::spawn_blocking(move || {
+        pipeline::preview_frame(&req.project, req.at, req.word_index)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
 }
 
 async fn recent_jobs_route(
