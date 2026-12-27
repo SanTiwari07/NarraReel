@@ -4,7 +4,7 @@ NarraReel ships twelve caption presets. Each one is a JSON file in `narrareel/pr
 value in it can be changed for a single run with `--set`. This page shows what each preset looks like, when it
 works well, and which tweaks are worth trying.
 
-With the native Rust binary (`narrareel`), `styles`, `fonts`, `preview`, and ASS/SRT generation run natively
+With the native Rust binary (`narrareel`), `styles`, `fonts`, `preview`, and ASS/SRT/WebVTT generation run natively
 using `ttf-parser` and FFmpeg/libass without starting Python. The same commands and flags work identically
 under `python -m narrareel`.
 
@@ -13,6 +13,36 @@ List the presets any time with:
 ```bash
 narrareel styles
 ```
+
+## Add subtitles to a web player
+
+Both `narrareel speak` and `narrareel make` save UTF-8 `captions.vtt` alongside `captions.srt` in the job folder.
+In the app, choose **Subtitles (WebVTT)** on the export screen. Both files share cue timings and line breaks.
+Serve the VTT file as `text/vtt` alongside your video. For example, use this track for English narration.
+
+```html
+<video controls src="output.mp4">
+  <track kind="captions" src="captions.vtt" srclang="en" label="English" default>
+</video>
+```
+
+Use a video without burned-in text if you want only the player's switchable captions to appear.
+
+## Try Hindi and English in one caption
+
+The UTF-8 sample in [hinglish.txt](assets/hinglish.txt) starts with “आज का plan simple है।”
+Run these commands from the repository root. Neither command needs a voice model.
+
+```bash
+narrareel analyze docs/assets/hinglish.txt --json
+narrareel preview docs/assets/hinglish.txt --style minimal --font noto-sans-devanagari-bold -o hinglish.png
+```
+
+The `mixed_scripts` warning means the text contains both Devanagari and Latin characters.
+Open `hinglish.png` and check that you can read **आज का**, **plan simple** and **है।** together.
+Empty boxes or missing letters indicate a font coverage problem. The bundled Noto Sans Devanagari Bold
+covers both scripts in this sample. If the words look right but sound wrong, try a voice that speaks both languages.
+Changing the caption font affects the picture and leaves pronunciation alone.
 
 ## Try a style before you render
 
