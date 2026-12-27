@@ -1,17 +1,37 @@
 name: Release
 
+# Push a v* tag to publish it, or run this by hand to publish an existing release tag.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, for example release-2.2.0
+        required: true
+      target:
+        description: Where to publish
+        type: choice
+        options: [both, pypi, docker]
+        default: both
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
+    if: github.event_name == 'push' || inputs.target != 'docker'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/checkout@v4
+        with:
+          path: publishing
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -25,10 +45,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install build
+      - name: Use the current README with links that work on PyPI
+        run: python publishing/scripts/pypi_readme.py publishing/README.md README.md --ref "$GITHUB_SHA"
+      - run: python -m pip install build twine
       - run: python -m build
+      - run: python -m twine check --strict dist/*
       - name: Check the wheel contains the web app
         run: python -c "import glob,zipfile; z=zipfile.ZipFile(glob.glob('dist/*.whl')[0]); assert any('server/static/index.html' in n for n in z.namelist())"
+      - name: Check the package version matches the tag
+        run: test -f "dist/narrareel-${RELEASE_TAG##*[v-]}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -48,23 +73,45 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   docker:
-    needs: build
+    if: github.event_name == 'push' || inputs.target != 'pypi'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+    env:
+      IMAGE: ghcr.io/santiwari07/narrareel
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - name: Read the version from the tag
+        run: echo "VERSION=${RELEASE_TAG##*[v-]}" >> "$GITHUB_ENV"
+      - name: Build the image
+        run: |
+          docker build -f docker/Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/SanTiwari07/NarraReel \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
+            --label org.opencontainers.image.licenses=MIT \
+            --label org.opencontainers.image.description="Turn a script into a narrated video with captions that follow every word" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+      - name: Start the image and check it before publishing
+        run: |
+          docker run -d --name check -p 127.0.0.1:8765:8765 -e NARRAREEL_TOKEN=release-check "$IMAGE:$VERSION"
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8765/api/health -o health.json && break; sleep 2; done
+          docker logs check
+          jq -e --arg v "$VERSION" '.version == $v and .ffmpeg and .libass and .auth_required' health.json
+          curl -fs "http://127.0.0.1:8765/?token=release-check" | grep "NarraReel $VERSION"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/voices)" = 401
+          curl -fs -H "Authorization: Bearer release-check" http://127.0.0.1:8765/api/voices | jq -e 'length > 0'
+          docker rm -f check
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          push: true
-          tags: |
-            ghcr.io/santiwari07/narrareel:latest
-            ghcr.io/santiwari07/narrareel:${{ github.ref_name }}
+      - name: Publish the image
+        run: |
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
