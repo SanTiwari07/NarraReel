@@ -1,24 +1,51 @@
 # Third-party licences
 
 NarraReel's own code is MIT (see `LICENSE`). This file lists everything else it depends on or
-downloads. Rules are in `WHAT_TO_DO.md` section 6.2. Versions are those checked on 2026-10-10.
+downloads. Rules are in `WHAT_TO_DO.md` section 6.2. Versions were checked on 2026-12-27.
 
-## Core install (`pip install narrareel`)
+## Rust native runtime (`rust/Cargo.toml`)
 
-Verified by `scripts/check_licenses.py` in CI: every package must be MIT, BSD, Apache-2.0, ISC,
-PSF, MPL-2.0, HPND/MIT-CMU or LGPL.
+Verified via `cargo metadata` in CI: all 147 resolved crates (direct and transitive) use permissive licences
+(MIT, Apache-2.0, BSD, ISC, Unicode-3.0, Zlib, CC0, BSL-1.0, or Unlicense). Direct workspace dependencies:
+
+| Crate | Version | Licence | Use |
+|---|---|---|---|
+| axum | 0.8.x | MIT | Native HTTP/SSE web server & multipart uploads |
+| chrono | 0.4.x | MIT OR Apache-2.0 | ISO-8601 timestamps & job retention |
+| clap | 4.6.x | MIT OR Apache-2.0 | Command-line parser |
+| hound | 3.5.x | Apache-2.0 | PCM WAV reading and writing |
+| once_cell | 1.21.x | MIT OR Apache-2.0 | Lazy compiled regular expressions |
+| regex | 1.13.x | MIT OR Apache-2.0 | Script cue & sentence splitting |
+| serde / serde_json | 1.0.x | MIT OR Apache-2.0 | JSON & API serialization |
+| sha2 | 0.10.x | MIT OR Apache-2.0 | Sentence cache keys and token digests |
+| subtle | 2.6.x | BSD-3-Clause | Constant-time comparison of token digests |
+| thiserror | 2.0.x | MIT OR Apache-2.0 | Structured error types |
+| tokio / tokio-stream | 1.x / 0.1.x | MIT | Async runtime & SSE job streams |
+| toml | 0.8.x | MIT OR Apache-2.0 | Reading `~/.narrareel/config.toml` |
+| tower / tower-http | 0.5.x / 0.6.x | MIT | CORS middleware & HTTP `Range` static/media serving |
+| ttf-parser | 0.25.x | MIT OR Apache-2.0 | Font metadata & glyph coverage inspection |
+| unicode-normalization | 0.1.x | (MIT OR Apache-2.0) AND Unicode-3.0 | Combining mark detection for Indic/Unicode captions |
+| uuid | 1.x | Apache-2.0 OR MIT | Job and upload identifiers |
+
+Dev-only Rust test crates: `tempfile` (MIT OR Apache-2.0), `http-body-util` (MIT).
+
+## Python ML sidecar & core install (`pip install narrareel`)
+
+Verified by `scripts/check_licenses.py` in CI: every core package must be MIT, BSD, Apache-2.0, ISC,
+PSF, MPL-2.0, HPND/MIT-CMU or LGPL. The native Rust binary calls `narrareel/engines/ml_worker.py` in this
+environment for TTS synthesis, alignment, and recording checks.
 
 | Component | Version | Licence | Use |
 |---|---|---|---|
 | edge-tts | 7.2.x | LGPL-3.0 | Online Microsoft Edge voices (unmodified library, installed from PyPI) |
-| numpy | 2.x | BSD-3-Clause | Audio assembly |
-| fonttools | 4.x | MIT | Reading font names and glyph coverage |
-| Pillow | 11-12 | MIT-CMU (HPND) | Font previews, text measuring |
-| pydantic | 2.x | MIT | Shared data models |
-| Typer (+ Rich, Click) | 0.2x | MIT / BSD | Command line |
+| numpy | 2.x | BSD-3-Clause | Audio assembly & DSP |
+| fonttools | 4.x | MIT | Reading font names and glyph coverage (Python fallback) |
+| Pillow | 11-12 | MIT-CMU (HPND) | Font preview PNGs, text measuring |
+| pydantic | 2.x | MIT | Shared data models (Python fallback & OpenAPI export) |
+| Typer (+ Rich, Click) | 0.2x | MIT / BSD | Python fallback command line |
 | aiohttp and friends | - | Apache-2.0 / MIT / PSF | Dependencies of edge-tts |
 
-## Optional extras
+## Optional Python extras
 
 | Extra | Component | Licence | Plain-English note |
 |---|---|---|---|
@@ -28,10 +55,10 @@ PSF, MPL-2.0, HPND/MIT-CMU or LGPL.
 | `[offline]` | **espeak-ng** (via espeakng-loader) | **GPL-3.0** | Phoneme engine used by phonemizer |
 | `[align]` | faster-whisper | MIT | Precise word timing (forced alignment) |
 | `[align]` | CTranslate2, tokenizers, PyAV | MIT / Apache-2.0 / BSD | Dependencies of faster-whisper |
-| `[clone]` | chatterbox-tts | MIT | Voice cloning with energy control |
+| `[clone]` | chatterbox-tts | MIT | Voice cloning with energy & emotion-reference control (Original, Multilingual, Turbo) |
 | `[clone]` | PyTorch, torchaudio | BSD-3-Clause | ML runtime |
-| `[server]` | FastAPI, Starlette | MIT / BSD-3-Clause | Web API |
-| `[server]` | uvicorn, sse-starlette, python-multipart | BSD-3-Clause / BSD-3-Clause / Apache-2.0 | Web server pieces |
+| `[server]` | FastAPI, Starlette | MIT / BSD-3-Clause | Python fallback web API (`start.ps1 -Python` & OpenAPI export) |
+| `[server]` | uvicorn, sse-starlette, python-multipart | BSD-3-Clause / BSD-3-Clause / Apache-2.0 | Python fallback web server pieces |
 | `[dev]` | HTTPX / [HTTPX2](https://pypi.org/project/httpx2/) | BSD-3-Clause | HTTP client for API tests, selected by Python version |
 
 **Why GPL inside an optional extra is fine:** GPL is an open-source licence. The concern is
@@ -48,9 +75,10 @@ GPL licence texts and a pointer to the espeak-ng and phonemizer sources.
 | Whisper `base` (via faster-whisper, CTranslate2 conversion) | MIT | https://huggingface.co/Systran/faster-whisper-base |
 | Qwen3-TTS optional runtime | Apache-2.0 | https://github.com/QwenLM/Qwen3-TTS |
 | Qwen3-TTS 12Hz 0.6B Base weights (separate download) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/tree/5d83992436eae1d760afd27aff78a71d676296fc |
-| Chatterbox weights (Phase 4) | MIT | https://huggingface.co/ResembleAI/chatterbox |
+| Chatterbox weights (Original & Multilingual) | MIT | https://huggingface.co/ResembleAI/chatterbox |
+| Chatterbox Turbo weights | MIT | https://huggingface.co/ResembleAI/chatterbox-turbo |
 
-Chatterbox output carries Resemble AI's Perth watermark. NarraReel keeps it enabled.
+Chatterbox and Chatterbox Turbo output carries Resemble AI's Perth watermark. NarraReel keeps it enabled.
 
 ## External programs
 
