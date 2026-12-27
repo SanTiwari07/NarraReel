@@ -1329,6 +1329,61 @@ async fn custom_voice_reference(
     serve_file_with_range(&path, "audio/mpeg", req, None).await
 }
 
+async fn export_custom_voice_route(
+    State(state): State<AppState>,
+    AxumPath(voice_id): AxumPath<String>,
+) -> ApiResult<Response> {
+    let _ = voices::profile_dir(&voice_id)?;
+    let backend = Arc::clone(&state.backend);
+    let vid = voice_id.clone();
+    let (_, zip_bytes) = tokio::task::spawn_blocking(move || {
+        backend.call_op(json!({"op": "export_voice", "voice_id": vid}), None)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    let disp = content_disposition_attachment(&format!("{voice_id}.narrareel-voice.zip"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/zip")),
+            (header::CONTENT_DISPOSITION, disp),
+        ],
+        zip_bytes,
+    )
+        .into_response())
+}
+
+async fn import_custom_voice_route(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> ApiResult<Json<Value>> {
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let data = read_multipart_limited(
+            &mut field,
+            MAX_IMPORT_ZIP_BYTES,
+            "That voice archive is larger than 60 MB.",
+        )
+        .await?;
+        let backend = Arc::clone(&state.backend);
+        let (header, _) = tokio::task::spawn_blocking(move || {
+            backend.call_op(
+                json!({"op": "import_voice", "bin_bytes": data.len()}),
+                Some(&data),
+            )
+        })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+        return Ok(Json(header.get("data").cloned().unwrap_or(Value::Null)));
+    }
+    Err(ApiError::unprocessable("ValidationError", "Missing voice archive."))
+}
+
 async fn list_emotion_refs() -> ApiResult<Json<Value>> {
     let items = tokio::task::spawn_blocking(|| {
         emotion_refs::list_emotion_references()
