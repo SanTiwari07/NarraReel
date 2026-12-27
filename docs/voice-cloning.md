@@ -5,6 +5,8 @@ NarraReel can narrate in **your own voice** with an energy control (calm to hype
 no training. A voice is a cleaned 10-30 second recording plus a few settings, so it takes seconds to create
 and is a tiny file you can export and share between your own computers.
 
+> **Native Rust runtime note:** When running the compiled Rust `narrareel` binary, GPU inference (`Chatterbox`, `Chatterbox Turbo`, `Qwen3-TTS`) runs inside a persistent Python ML sidecar (`narrareel/engines/ml_worker.py`) pointed to by `NARRAREEL_PYTHON` (or `./venv` / `./.venv`), keeping weights warm across takes while script direction, room-tone DSP, word emphasis, captions, and HTTP streaming run natively in Rust. Resemble AI's Perth watermark stays enabled identically in both runtimes.
+
 ## Qwen3-TTS 0.6B Base
 
 The current source checkout also supports English personal voices with [Qwen Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base). On Windows or Linux with Python 3.12 and a compatible NVIDIA driver, run this once from the NarraReel environment.

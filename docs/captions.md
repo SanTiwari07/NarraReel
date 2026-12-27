@@ -4,6 +4,10 @@ NarraReel ships eleven caption presets. Each one is a JSON file in `narrareel/pr
 value in it can be changed for a single run with `--set`. This page shows what each preset looks like, when it
 works well, and which tweaks are worth trying.
 
+With the native Rust binary (`narrareel`), `styles`, `fonts`, `preview`, and ASS/SRT generation run natively
+using `ttf-parser` and FFmpeg/libass without starting Python. The same commands and flags work identically
+under `python -m narrareel`.
+
 List the presets any time with:
 
 ```bash
