@@ -176,6 +176,113 @@ pub struct AppState {
     private_engines: HashSet<&'static str>,
 }
 
+#[derive(Serialize)]
+struct HealthResponse {
+    version: String,
+    ffmpeg: bool,
+    ffmpeg_version: Option<String>,
+    libass: bool,
+    align_available: bool,
+    auth_required: bool,
+    demo: bool,
+}
+
+// ------------------------------------------------------------------ System, Engines & Storage routes
+
+async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+    let backend = Arc::clone(&state.backend);
+    let demo = state.demo;
+    let auth_required = state.token_digest.is_some();
+    let resp = tokio::task::spawn_blocking(move || {
+        let have = audio::ffmpeg_available();
+        HealthResponse {
+            version: narrareel_core::VERSION.to_string(),
+            ffmpeg: have,
+            ffmpeg_version: if have { audio::ffmpeg_version().ok() } else { None },
+            libass: if have { audio::has_libass() } else { false },
+            align_available: backend.align_available(false),
+            auth_required,
+            demo,
+        }
+    })
+    .await
+    .unwrap_or(HealthResponse {
+        version: narrareel_core::VERSION.to_string(),
+        ffmpeg: false,
+        ffmpeg_version: None,
+        libass: false,
+        align_available: false,
+        auth_required,
+        demo,
+    });
+    Json(resp)
+}
+
+async fn list_engines(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let backend = Arc::clone(&state.backend);
+    let exclude = state.exclude_list();
+    let infos = tokio::task::spawn_blocking(move || backend.engines(&exclude))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(serde_json::to_value(infos).unwrap_or(json!([]))))
+}
+
+async fn prepare_engine_route(
+    State(state): State<AppState>,
+    AxumPath(engine_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    state.check_voice_engine(&engine_id)?;
+    let eid = engine_id.clone();
+    let task_id = state.runner.submit_task(
+        "prepare",
+        Box::new(move |backend, progress, cancel| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(NarraReelError::Cancelled);
+            }
+            backend.call_op_progress(
+                json!({"op": "engine_prepare", "engine_id": eid}),
+                |fraction, message| {
+                    progress(ProgressEvent {
+                        stage: "prepare".to_string(),
+                        fraction,
+                        message,
+                        detail: HashMap::new(),
+                    });
+                },
+            )
+        }),
+    )?;
+    Ok(Json(json!({"task_id": task_id})))
+}
+
+async fn install_engine_route(
+    State(state): State<AppState>,
+    AxumPath(engine_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    state.check_voice_engine(&engine_id)?;
+    let eid = engine_id.clone();
+    let task_id = state.runner.submit_task(
+        "install",
+        Box::new(move |backend, progress, cancel| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(NarraReelError::Cancelled);
+            }
+            backend.call_op_progress(
+                json!({"op": "engine_install", "engine_id": eid}),
+                |fraction, message| {
+                    progress(ProgressEvent {
+                        stage: "prepare".to_string(),
+                        fraction,
+                        message,
+                        detail: HashMap::new(),
+                    });
+                },
+            )
+        }),
+    )?;
+    Ok(Json(json!({"task_id": task_id})))
+}
+
 // ------------------------------------------------------------------ SPA static fallback
 
 async fn spa_fallback(State(state): State<AppState>, req: Request) -> Response {
