@@ -1,4 +1,5 @@
-import { DEFAULT_DRAFT, effectiveSpeed, effectiveStyle, getIn, setIn, toProject, useDraft, voiceKey } from './project'
+import { DEFAULT_DRAFT, effectiveSpeed, effectiveStyle, firstVoice, getIn, setIn, toProject, useDraft, voiceKey } from './project'
+import { screenFor } from '../flow'
 import type { StylePreset } from '../api/types'
 
 const preset = {
@@ -7,6 +8,17 @@ const preset = {
   font: { id: 'montserrat-black', size: 100 },
   layout: { words_per_chunk: 3 },
 } as unknown as StylePreset
+
+it('uses the installed voice and requires a choice on personal setups', () => {
+  expect(firstVoice()).toEqual({ engine: 'edge', voice_id: 'en-US-AvaNeural' })
+  expect(firstVoice('kokoro')).toEqual({ engine: 'kokoro', voice_id: 'af_heart' })
+  for (const engine of ['chatterbox', 'qwen']) {
+    const draft = { ...DEFAULT_DRAFT, voice: firstVoice(engine) }
+    expect(draft.voice.engine).not.toBe('edge')
+    expect(screenFor('/voice/ai', draft)?.next?.blocked).toBeTruthy()
+    expect(screenFor('/voice/mine', draft)?.next?.blocked).toBeTruthy()
+  }
+})
 
 describe('setIn / getIn', () => {
   it('sets nested paths without mutating', () => {

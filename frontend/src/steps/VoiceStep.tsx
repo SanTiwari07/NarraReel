@@ -278,7 +278,7 @@ export function AiVoiceStep() {
   const { voices, voicesLoading, voicesError, refreshVoices } = useCatalog()
   const { analysis } = useScriptInfo()
   const toast = useSession((s) => s.toast)
-  const [chosenEngine, setEngine] = useState(voice.engine === 'ollama' ? 'ollama' : 'all')
+  const [chosenEngine, setEngine] = useState(['ollama', 'kokoro'].includes(voice.engine) ? voice.engine : 'all')
   const [chosenLanguage, setLanguage] = useState<string | null>(null)
   const [gender, setGender] = useState<Gender>('all')
   const [limit, setLimit] = useState(PAGE)
@@ -421,7 +421,7 @@ export function AiVoiceStep() {
           {voicesError}
         </Banner>
       )}
-      {engine !== 'all' && engine !== voice.engine && (
+      {voice.voice_id && engine !== 'all' && engine !== voice.engine && (
         <p className="field__hint" role="status">
           Pick a voice below to switch engines. Your current voice still uses {ENGINE_NAMES[voice.engine] ?? voice.engine}.
         </p>

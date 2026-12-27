@@ -32,6 +32,13 @@ export interface Draft {
   export: NonNullable<Project['export']>
 }
 
+export function firstVoice(engine?: string): Draft['voice'] {
+  if (engine === 'kokoro') return { engine, voice_id: 'af_heart' }
+  // Personal setups require a profile selected by its owner.
+  if (engine === 'chatterbox' || engine === 'qwen') return { engine: '', voice_id: '' }
+  return { engine: 'edge', voice_id: 'en-US-AvaNeural' }
+}
+
 export const DEFAULT_DRAFT: Draft = {
   script: '',
   targetText: '',
@@ -44,7 +51,7 @@ export const DEFAULT_DRAFT: Draft = {
   expressive: true,
   emotionRef: null,
   emotionStrength: 0.5,
-  voice: { engine: 'edge', voice_id: 'en-US-AvaNeural' },
+  voice: firstVoice(import.meta.env.VITE_NARRAREEL_ENGINE),
   format: 'reels',
   captions: { preset: 'bold-pop', overrides: {}, font: null },
   background: { type: 'solid', color: '#101010', path: null, fileName: null, blur: 0, darken: 0 },
@@ -95,7 +102,7 @@ export const useDraft = create<DraftStore>()(
       setBackground: (partial) => set((s) => ({ background: { ...s.background, ...partial } })),
       setExport: (partial) => set((s) => ({ export: { ...s.export, ...partial } })),
       load: (p) => {
-        const v = p.voice ?? { engine: 'edge', voice_id: 'en-US-AvaNeural', speed: 1, energy: 0.5, style: 'default' as const, expressive: true }
+        const v = p.voice ?? { ...DEFAULT_DRAFT.voice, speed: 1, energy: 0.5, style: 'default' as const, expressive: true }
         set({
           script: p.script,
           targetSeconds: p.duration?.target_seconds ?? null,

@@ -27,7 +27,30 @@ const KNOWN_TOOLS: &[&str] = &[
     "narrareel_make",
 ];
 
+// Keep the assistant's default consistent with the installation. Personal models
+// need a user-selected profile and must never silently switch to an online voice.
+fn default_voice(engine: Option<&str>) -> Option<&'static str> {
+    match engine {
+        None | Some("edge") => Some("edge:en-US-AvaNeural"),
+        Some("kokoro") => Some("kokoro:af_heart"),
+        _ => None,
+    }
+}
+
+fn setup_voice() -> Option<&'static str> {
+    default_voice(std::env::var("NARRAREEL_SETUP_ENGINE").ok().as_deref())
+}
+
+fn missing_voice() -> NarraReelError {
+    NarraReelError::Script("Choose an approved voice profile or specify a voice explicitly.".into())
+}
+
 fn tool_definitions() -> Value {
+    let voice = setup_voice();
+    let mut voice_schema = json!({"type": "string"});
+    if let Some(default) = voice {
+        voice_schema["default"] = json!(default);
+    }
     json!([
         {
             "name": "narrareel_doctor",
@@ -79,7 +102,7 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "text": { "type": "string" },
-                    "voice": { "type": "string", "default": "edge:en-US-AvaNeural" },
+                    "voice": voice_schema,
                     "speed": { "type": "number" },
                     "target": { "type": "string" },
                     "energy": { "type": "number", "default": 0.5 },
@@ -90,7 +113,7 @@ fn tool_definitions() -> Value {
                     "timing": { "type": "string", "enum": ["auto", "estimated", "aligned"], "default": "auto" },
                     "output_dir": { "type": "string" }
                 },
-                "required": ["text"]
+                "required": if voice.is_some() { vec!["text"] } else { vec!["text", "voice"] }
             }
         },
         {
@@ -246,7 +269,7 @@ fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value>
                     "Your script is empty. Paste or type some text first.".into(),
                 ));
             }
-            let voice_ref = opt_str(args, "voice")?.unwrap_or("edge:en-US-AvaNeural");
+            let voice_ref = opt_str(args, "voice")?.or(setup_voice()).ok_or_else(missing_voice)?;
             let speed = opt_f64(args, "speed")?;
             let target_str = opt_str(args, "target")?.filter(|s| !s.trim().is_empty());
             if speed.is_some() && target_str.is_some() {
@@ -322,7 +345,12 @@ fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value>
                 .ok_or_else(|| {
                     NarraReelError::Script("Missing required 'project' object.".into())
                 })?;
+            let needs_voice = proj_val.get("voice").is_none();
             let mut project: ProjectConfig = serde_json::from_value(proj_val)?;
+            if needs_voice {
+                let voice = setup_voice().ok_or_else(missing_voice)?;
+                project.voice = VoiceSelection::parse(voice, 1.0, 0.5, "default", false, None, 0.5)?;
+            }
             // Fail fast BEFORE creating any workspace directory.
             project.normalize_and_validate()?;
             if analyze_script(&project.script).word_count == 0 {
@@ -528,6 +556,15 @@ pub fn run_mcp_stdio() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_setups_never_default_to_online_speech() {
+        assert_eq!(default_voice(None), Some("edge:en-US-AvaNeural"));
+        assert_eq!(default_voice(Some("kokoro")), Some("kokoro:af_heart"));
+        for engine in ["chatterbox", "qwen", "unknown"] {
+            assert_eq!(default_voice(Some(engine)), None);
+        }
+    }
 
     #[test]
     fn test_mcp_jsonrpc_protocol_compliance() {

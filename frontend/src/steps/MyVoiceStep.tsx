@@ -6,7 +6,7 @@ import type { QualityReport, VoiceProfile } from '../api/types'
 import { Badge, Banner, Button, CodeWindow, ProgressBar, Tabs } from '../components/ui'
 import { useRecorder } from '../hooks/useRecorder'
 import { useCatalog } from '../state/catalog'
-import { useDraft } from '../state/project'
+import { DEFAULT_DRAFT, useDraft } from '../state/project'
 import { useSession } from '../state/session'
 import { ModelFolder } from './ModelFolder'
 import { PlayIcon } from './VoiceStep'
@@ -227,7 +227,7 @@ export function MyVoiceStep() {
     try {
       await api.deleteVoice(p.id)
       if (personalEngine(voice.engine) && voice.voice_id === p.id) {
-        patch({ voice: { engine: 'edge', voice_id: 'en-US-AvaNeural' } })
+        patch({ voice: DEFAULT_DRAFT.voice })
       }
       setConfirming(null)
       const left = await reload()

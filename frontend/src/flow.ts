@@ -39,7 +39,7 @@ export function screenFor(pathname: string, d: Draft): Screen | null {
       return {
         step: 2,
         back: '/voice',
-        next: { to: '/voice/sound', label: 'Open voice studio', blocked: ownVoice(d) ? 'Pick a voice first.' : null },
+        next: { to: '/voice/sound', label: 'Open voice studio', blocked: ownVoice(d) || !d.voice.voice_id ? 'Pick a voice first.' : null },
       }
     case '/voice/mine':
       return {
