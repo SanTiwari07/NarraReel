@@ -262,3 +262,256 @@ pub fn estimate(
         },
     }
 }
+
+fn scale_for_pause_total(analysis: &ScriptAnalysis, wanted: f64) -> f64 {
+    let (mut lo, mut hi) = (SCALE_MIN, SCALE_MAX);
+    if wanted <= pause_seconds(analysis, lo) {
+        return lo;
+    }
+    if wanted >= pause_seconds(analysis, hi) {
+        return hi;
+    }
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if pause_seconds(analysis, mid) < wanted {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+fn option_total(analysis: &ScriptAnalysis, cps: f64, speed: f64, scale: f64) -> f64 {
+    speech_seconds(analysis, cps, speed) + pause_seconds(analysis, scale)
+}
+
+fn delivery_option(
+    kind: &str,
+    analysis: &ScriptAnalysis,
+    cps: f64,
+    speed: f64,
+    scale: f64,
+    target: f64,
+) -> DurationOption {
+    let clamped = speed.clamp(MIN_SPEED, MAX_SPEED);
+    let mut quality = speed_quality(clamped).to_string();
+    let mut message = speed_message(clamped, &quality);
+    let resulting = option_total(analysis, cps, clamped, scale);
+    if (resulting - target).abs() > 0.03 * target {
+        quality = "not_recommended".to_string();
+        let cut = (((resulting - target) * analysis.word_count as f64) / resulting.max(1e-6))
+            .round()
+            .max(0.0) as i64;
+        message = format!(
+            "This script can't fit in {}. {}",
+            format_duration(target),
+            if resulting > target {
+                format!("Cut about {cut} words.")
+            } else {
+                "Add more text.".to_string()
+            }
+        );
+    }
+    DurationOption {
+        kind: kind.to_string(),
+        speed: Some((clamped * 10000.0).round() / 10000.0),
+        pause_scale: Some((scale * 10000.0).round() / 10000.0),
+        words_delta: None,
+        resulting_seconds: resulting,
+        quality,
+        message,
+    }
+}
+
+pub fn plan(
+    analysis: &ScriptAnalysis,
+    cps: Option<f64>,
+    target_seconds: Option<f64>,
+    basis: &str,
+) -> DurationPlan {
+    let cps = cps
+        .filter(|&c| c.is_finite() && c > 0.0)
+        .unwrap_or_else(|| default_cps(&analysis.language_hint));
+    let est = estimate(analysis, Some(cps), 1.0, 1.0, basis);
+    let speech_1x = est.speech_seconds;
+
+    let Some(target) = target_seconds.filter(|&t| t.is_finite() && t > 0.0) else {
+        let options = PRESET_SPEEDS
+            .iter()
+            .map(|&sp| {
+                let q = speed_quality(sp);
+                DurationOption {
+                    kind: "speed_only".to_string(),
+                    speed: Some(sp),
+                    pause_scale: Some(1.0),
+                    words_delta: None,
+                    resulting_seconds: option_total(analysis, cps, sp, 1.0),
+                    quality: q.to_string(),
+                    message: speed_message(sp, q),
+                }
+            })
+            .collect();
+        return DurationPlan {
+            estimate_1x: est,
+            target_seconds: None,
+            options,
+            recommended: 1, // 1.0x
+        };
+    };
+
+    let mut options = Vec::new();
+    let diff = target - est.total_seconds;
+    let wps = if est.total_seconds > 0.0 {
+        analysis.word_count as f64 / est.total_seconds
+    } else {
+        0.0
+    };
+    let has_a = diff.abs() > 0.03 * target;
+    if has_a {
+        let delta = (diff * wps).round() as i64;
+        let verb = if delta > 0 { "Add" } else { "Cut" };
+        options.push(DurationOption {
+            kind: "edit_script".to_string(),
+            speed: Some(1.0),
+            pause_scale: Some(1.0),
+            words_delta: Some(delta),
+            resulting_seconds: target,
+            quality: "natural".to_string(),
+            message: format!(
+                "{verb} about {} words to reach {} at natural speed.",
+                delta.abs(),
+                format_duration(target)
+            ),
+        });
+    }
+
+    let (speed, scale) = if diff >= 0.0 {
+        let pause_cap = pause_seconds(analysis, SCALE_MAX);
+        let need = target - speech_1x;
+        if need <= pause_cap {
+            (1.0, scale_for_pause_total(analysis, need))
+        } else {
+            let remaining = target - (speech_1x + pause_cap);
+            (speech_1x / (speech_1x + remaining), SCALE_MAX)
+        }
+    } else {
+        let pause_floor = pause_seconds(analysis, SCALE_MIN);
+        let need = target - speech_1x;
+        if need >= pause_floor {
+            (1.0, scale_for_pause_total(analysis, need))
+        } else {
+            let remaining = (speech_1x + pause_floor) - target;
+            let denom = speech_1x - remaining;
+            let sp = if denom > 0.0 {
+                speech_1x / denom
+            } else {
+                MAX_SPEED
+            };
+            (sp, SCALE_MIN)
+        }
+    };
+    options.push(delivery_option("adjust_delivery", analysis, cps, speed, scale, target));
+
+    let pause_1x = pause_seconds(analysis, 1.0);
+    let avail = target - pause_1x;
+    let speed_c = if avail > 0.0 {
+        speech_1x / avail
+    } else {
+        MAX_SPEED
+    };
+    options.push(delivery_option("speed_only", analysis, cps, speed_c, 1.0, target));
+
+    let b_idx = if has_a { 1 } else { 0 };
+    let recommended = if matches!(options[b_idx].quality.as_str(), "natural" | "noticeable") {
+        b_idx
+    } else {
+        0
+    };
+    DurationPlan {
+        estimate_1x: est,
+        target_seconds: Some(target),
+        options,
+        recommended,
+    }
+}
+
+pub fn pause_layout(
+    analysis: &ScriptAnalysis,
+    units: &[SynthUnit],
+    scale: f64,
+    expressive: bool,
+) -> (f64, Vec<f64>, f64) {
+    let mut pauses = Vec::with_capacity(units.len().saturating_sub(1));
+    for pair in units.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if a.sentence_idx == b.sentence_idx {
+            pauses.push(INTRA_PAUSE);
+        } else if expressive || a.pause_after.is_some() {
+            let last_sidx = *a.all_sentences().last().unwrap_or(&a.sentence_idx);
+            let ends_para = analysis
+                .sentences
+                .get(last_sidx)
+                .map(|s| s.ends_paragraph)
+                .unwrap_or(false);
+            let base = director::expressive_pause_default(
+                &a.text,
+                a.mood.as_deref(),
+                ends_para,
+                a.pause_after,
+                if expressive { b.mood.as_deref() } else { None },
+            );
+            let lo = (base * 0.5).min(0.15);
+            let hi = (base * 2.2).max(1.80);
+            pauses.push((base * scale).clamp(lo, hi));
+        } else {
+            let last_sidx = *a.all_sentences().last().unwrap_or(&a.sentence_idx);
+            let ends_para = analysis
+                .sentences
+                .get(last_sidx)
+                .map(|s| s.ends_paragraph)
+                .unwrap_or(false);
+            let kind = if ends_para {
+                PARAGRAPH_PAUSE
+            } else {
+                SENTENCE_PAUSE
+            };
+            pauses.push(kind.at(scale));
+        }
+    }
+    (LEAD_PAUSE.at(scale), pauses, TAIL_PAUSE.at(scale))
+}
+
+pub fn layout_total(
+    analysis: &ScriptAnalysis,
+    units: &[SynthUnit],
+    scale: f64,
+    expressive: bool,
+) -> f64 {
+    let (lead, pauses, tail) = pause_layout(analysis, units, scale, expressive);
+    lead + pauses.iter().sum::<f64>() + tail
+}
+
+pub fn solve_pause_scale(
+    analysis: &ScriptAnalysis,
+    units: &[SynthUnit],
+    wanted_total: f64,
+    expressive: bool,
+) -> f64 {
+    let (mut lo, mut hi) = (SCALE_MIN, SCALE_MAX);
+    if wanted_total <= layout_total(analysis, units, lo, expressive) {
+        return lo;
+    }
+    if wanted_total >= layout_total(analysis, units, hi, expressive) {
+        return hi;
+    }
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if layout_total(analysis, units, mid, expressive) < wanted_total {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
