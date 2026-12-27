@@ -1,0 +1,103 @@
+"""Persistent framed ML sidecar worker for the Rust NarraReel runtime.
+
+Wire protocol (stdin -> stdout):
+- Request: one UTF-8 JSON line terminated by ``\\n``.
+  When the request includes ``pcm_bytes`` or ``bin_bytes`` > 0, that exact number of raw
+  binary bytes immediately follows the JSON line.
+- Progress (optional, for long ops like prepare/install/storage_set):
+  one UTF-8 JSON line ``{"progress": true, "fraction": 0.5, "message": "..."}``.
+- Final Response: one UTF-8 JSON header line terminated by ``\\n``.
+  When ``pcm_bytes`` > 0, the header is immediately followed by that exact number of raw bytes.
+
+OS file descriptor 1 is duplicated to a private protocol handle and redirected to stderr
+so neither Python prints nor C/CUDA/ONNX/espeak libraries can corrupt framed stdout.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import logging
+import os
+import sys
+import threading
+from dataclasses import asdict
+from typing import Any
+
+
+def _read_exact(stream, n: int) -> bytes | None:
+    if n <= 0:
+        return b""
+    chunks: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _check_engine_ready(eng) -> None:
+    from narrareel.errors import EngineUnavailable
+
+    status = eng.status()
+    if not status.available:
+        raise EngineUnavailable(status.reason or f"Voice engine '{eng.id}' is not available.")
+    if status.needs_download:
+        raise EngineUnavailable(
+            f"{status.reason or 'A model download is needed.'} "
+            f"Run `narrareel prepare {eng.id}` first (~{status.download_size_mb} MB)."
+        )
+
+
+def main() -> None:
+    wire_in = sys.stdin.buffer
+    # Duplicate OS FD 1 for our framed protocol, then redirect FD 1 -> FD 2 (stderr)
+    # so native C/C++/CUDA/onnxruntime writes never corrupt stdout framing.
+    wire_fd = os.dup(1)
+    os.dup2(2, 1)
+    wire_out = os.fdopen(wire_fd, "wb", buffering=0)
+    sys.stdout = sys.stderr
+
+    def send(payload: dict[str, Any], raw: bytes = b"") -> None:
+        if raw:
+            payload = {**payload, "pcm_bytes": len(raw)}
+        wire_out.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        if raw:
+            wire_out.write(raw)
+        wire_out.flush()
+
+    def send_progress(fraction: float, message: str) -> None:
+        wire_out.write(
+            (
+                json.dumps(
+                    {"progress": True, "fraction": float(fraction), "message": str(message)},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            ).encode("utf-8")
+        )
+        wire_out.flush()
+
+    def send_error(exc: Exception) -> None:
+        send({"ok": False, "error": str(exc), "error_type": type(exc).__name__})
+
+    import numpy as np
+
+    from narrareel import model_store
+    from narrareel import voices as voices_mod
+    from narrareel.engines import installer, personal, registry
+    from narrareel.models import VoiceSelection
+    from narrareel.script.analyze import SynthUnit
+
+    model_store.apply()
+    lvl = os.environ.get("NARRAREEL_LOG_LEVEL", "").upper()
+    if lvl in {"DEBUG", "INFO", "WARNING"}:
+        logging.basicConfig(
+            level=getattr(logging, lvl),
+            stream=sys.stderr,
+            format="%(levelname)s %(name)s: %(message)s",
+        )
+    align_available = importlib.util.find_spec("faster_whisper") is not None
