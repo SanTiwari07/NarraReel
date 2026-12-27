@@ -23,6 +23,8 @@ const KNOWN_TOOLS: &[&str] = &[
     "narrareel_analyze",
     "narrareel_direct",
     "narrareel_list_presets",
+    "narrareel_speak",
+    "narrareel_make",
 ];
 
 fn tool_definitions() -> Value {
@@ -70,6 +72,39 @@ fn tool_definitions() -> Value {
                 "additionalProperties": false
             }
         },
+        {
+            "name": "narrareel_speak",
+            "description": "Synthesize narration audio (voice.wav, voice.mp3, words.json, captions.srt) with optional expressive mode and emotion reference transfer.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string" },
+                    "voice": { "type": "string", "default": "edge:en-US-AvaNeural" },
+                    "speed": { "type": "number" },
+                    "target": { "type": "string" },
+                    "energy": { "type": "number", "default": 0.5 },
+                    "voice_style": { "type": "string", "enum": ["default", "turbo"], "default": "default" },
+                    "expressive": { "type": "boolean", "default": false },
+                    "emotion_ref": { "type": ["string", "null"] },
+                    "emotion_strength": { "type": "number", "default": 0.5 },
+                    "timing": { "type": "string", "enum": ["auto", "estimated", "aligned"], "default": "auto" },
+                    "output_dir": { "type": "string" }
+                },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": "narrareel_make",
+            "description": "Generate a complete narrated and captioned video from a NarraReel ProjectConfig JSON object.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": { "type": "object", "description": "NarraReel ProjectConfig object." },
+                    "output_dir": { "type": "string", "description": "Optional output workspace directory." }
+                },
+                "required": ["project"]
+            }
+        }
     ])
 }
 
@@ -79,6 +114,51 @@ fn opt_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
         Some(Value::String(s)) => Ok(Some(s.as_str())),
         Some(_) => Err(NarraReelError::Script(format!("'{key}' must be a string."))),
     }
+}
+
+fn opt_f64(args: &Value, key: &str) -> Result<Option<f64>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(Some)
+            .ok_or_else(|| NarraReelError::Script(format!("'{key}' must be a finite number."))),
+    }
+}
+
+fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(NarraReelError::Script(format!("'{key}' must be a boolean."))),
+    }
+}
+
+fn resolve_abs_dir(raw: &str) -> Result<PathBuf> {
+    let expanded = config::expand_tilde(raw.trim());
+    let abs = if expanded.is_absolute() {
+        expanded
+    } else {
+        std::env::current_dir()?.join(expanded)
+    };
+    fs::create_dir_all(&abs)?;
+    let canon = fs::canonicalize(&abs).unwrap_or(abs);
+    Ok(strip_win_verbatim(&canon))
+}
+
+fn strip_win_verbatim(p: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str() {
+            if let Some(rest) = s.strip_prefix(r"\\?\") {
+                if !rest.starts_with("UNC\\") {
+                    return PathBuf::from(rest);
+                }
+            }
+        }
+    }
+    p.to_path_buf()
 }
 
 fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value> {
@@ -157,6 +237,111 @@ fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value>
                 "fonts": fonts.iter().map(|f| json!({"id": f.id, "name": f.name, "scripts": f.scripts})).collect::<Vec<_>>(),
                 "emotion_references": refs.iter().map(|r| json!({"emotion": r.emotion, "speaker": r.speaker, "seconds": r.seconds})).collect::<Vec<_>>(),
             }))
+        }
+        "narrareel_speak" => {
+            let text = opt_str(args, "text")?
+                .ok_or_else(|| NarraReelError::Script("Missing required 'text' parameter.".into()))?;
+            if text.trim().is_empty() {
+                return Err(NarraReelError::Script(
+                    "Your script is empty. Paste or type some text first.".into(),
+                ));
+            }
+            let voice_ref = opt_str(args, "voice")?.unwrap_or("edge:en-US-AvaNeural");
+            let speed = opt_f64(args, "speed")?;
+            let target_str = opt_str(args, "target")?.filter(|s| !s.trim().is_empty());
+            if speed.is_some() && target_str.is_some() {
+                return Err(NarraReelError::Script(
+                    "Use either 'speed' or 'target', not both.".into(),
+                ));
+            }
+            let target_s = target_str.map(duration::parse_duration).transpose()?;
+            let energy = opt_f64(args, "energy")?.unwrap_or(0.5);
+            let style = opt_str(args, "voice_style")?.unwrap_or("default");
+            let emotion_ref = opt_str(args, "emotion_ref")?
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let expressive = opt_bool(args, "expressive")?.unwrap_or(false) || emotion_ref.is_some();
+            let emotion_strength = opt_f64(args, "emotion_strength")?.unwrap_or(0.5);
+            let timing = opt_str(args, "timing")?.unwrap_or("auto");
+            if !matches!(timing, "auto" | "estimated" | "aligned") {
+                return Err(NarraReelError::Script(
+                    "'timing' must be auto, estimated or aligned.".into(),
+                ));
+            }
+            let selection = VoiceSelection::parse(
+                voice_ref,
+                speed.unwrap_or(1.0),
+                energy,
+                style,
+                expressive,
+                emotion_ref,
+                emotion_strength,
+            )?;
+            // Validate script has spoken tokens BEFORE creating a workspace folder.
+            let analysis = analyze_script(text);
+            if analysis.word_count == 0 {
+                return Err(NarraReelError::Script(
+                    "Your script is empty. Paste or type some text first.".into(),
+                ));
+            }
+            let out_dir_opt = opt_str(args, "output_dir")?.filter(|s| !s.trim().is_empty());
+            let ws = match out_dir_opt {
+                Some(dir) => Workspace::new(resolve_abs_dir(dir)?)?,
+                None => Workspace::create(None)?,
+            };
+            let opts = SpeakOptions {
+                target_seconds: target_s,
+                timing: timing.to_string(),
+                ..SpeakOptions::default()
+            };
+            let res = pipeline::speak_analysis(&analysis, &selection, &ws, &opts, backend, None, None)?;
+            Ok(json!({
+                "folder": ws.path,
+                "audio_wav": res.audio_wav,
+                "audio_mp3": res.audio_mp3,
+                "captions_srt": ws.file("captions.srt"),
+                "words_json": ws.file("words.json"),
+                "duration": res.duration,
+                "sample_rate": res.sample_rate,
+                "words": res.words.len(),
+                "sentence_spans": res.sentence_spans,
+                "speed": res.speed,
+                "pause_scale": res.pause_scale,
+                "target_seconds": res.target_seconds,
+                "target_met": res.target_met,
+                "note": res.note,
+            }))
+        }
+        "narrareel_make" => {
+            let proj_val = args
+                .get("project")
+                .filter(|v| v.is_object())
+                .cloned()
+                .ok_or_else(|| {
+                    NarraReelError::Script("Missing required 'project' object.".into())
+                })?;
+            let mut project: ProjectConfig = serde_json::from_value(proj_val)?;
+            // Fail fast BEFORE creating any workspace directory.
+            project.normalize_and_validate()?;
+            if analyze_script(&project.script).word_count == 0 {
+                return Err(NarraReelError::Script(
+                    "Your script is empty. Paste or type some text first.".into(),
+                ));
+            }
+            let _ = captions::get_format(&project.format)?;
+            let _ = captions::resolve_style(
+                &project.captions.preset,
+                Some(&project.captions.overrides),
+                project.captions.font.as_deref(),
+            )?;
+            let out_dir_opt = opt_str(args, "output_dir")?.filter(|s| !s.trim().is_empty());
+            let ws = match out_dir_opt {
+                Some(dir) => Workspace::new(resolve_abs_dir(dir)?)?,
+                None => Workspace::create(None)?,
+            };
+            let res = pipeline::make_video(&project, &ws, backend, None, None, false)?;
+            Ok(serde_json::to_value(&res)?)
         }
         other => Err(NarraReelError::Script(format!("Unknown MCP tool '{other}'."))),
     }
@@ -337,4 +522,63 @@ pub fn run_mcp_stdio() -> Result<()> {
 
     backend.shutdown();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mcp_jsonrpc_protocol_compliance() {
+        let backend = SpeechBackend::new();
+
+        // Non-object / array -> -32600
+        let r = handle_rpc_line("123", &backend).unwrap();
+        assert_eq!(r["error"]["code"], json!(-32600));
+        let r = handle_rpc_line("[]", &backend).unwrap();
+        assert_eq!(r["error"]["code"], json!(-32600));
+
+        // Wrong jsonrpc version -> -32600
+        let r = handle_rpc_line(r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#, &backend).unwrap();
+        assert_eq!(r["error"]["code"], json!(-32600));
+
+        // id: null rejected per MCP RequestId = string | number
+        let r = handle_rpc_line(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, &backend).unwrap();
+        assert_eq!(r["error"]["code"], json!(-32600));
+
+        // Valid notification (no id) returns None
+        assert!(handle_rpc_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, &backend).is_none());
+
+        // Non-string method -> -32600
+        let r = handle_rpc_line(r#"{"jsonrpc":"2.0","id":1,"method":42}"#, &backend).unwrap();
+        assert_eq!(r["error"]["code"], json!(-32600));
+
+        // Unknown tool -> -32602 Invalid params
+        let r = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bogus"}}"#,
+            &backend,
+        )
+        .unwrap();
+        assert_eq!(r["error"]["code"], json!(-32602));
+
+        // narrareel_direct with explicit emotion_ref: null disables emotion reference resolution
+        let r = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"narrareel_direct","arguments":{"text":"[relief] Oh, thank goodness.","emotion_ref":null}}}"#,
+            &backend,
+        )
+        .unwrap();
+        assert_eq!(r["result"]["isError"], json!(false));
+        let txt = r["result"]["content"][0]["text"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(txt).unwrap();
+        assert_eq!(parsed["beats"][0]["emotion_reference"], Value::Null);
+
+        // narrareel_speak rejects wrong arg types and allows speed + empty target without false conflict
+        let r = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"narrareel_speak","arguments":{"text":"Hi.","speed":"1.2"}}}"#,
+            &backend,
+        )
+        .unwrap();
+        assert_eq!(r["result"]["isError"], json!(true));
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("number"));
+    }
 }
