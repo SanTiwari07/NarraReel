@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { screenFor } from './flow'
@@ -277,5 +277,81 @@ describe('screenFor', () => {
     expect(screenFor('/voice/mine', DEFAULT_DRAFT)?.next?.blocked).toBeTruthy()
     const own = { ...DEFAULT_DRAFT, voice: { engine: 'chatterbox', voice_id: 'abc' } }
     expect(screenFor('/voice/mine', own)?.next?.blocked).toBeFalsy()
+  })
+})
+
+describe('caption placement keyboard navigation', () => {
+  const boldPop = {"id": "bold-pop", "name": "Bold Pop", "version": 1, "font": {"id": "montserrat-black", "size": 100, "uppercase": true, "letter_spacing": 0}, "colors": {"text": "#FFFFFF", "highlight": "#FFE600", "outline": "#000000", "shadow": "#000000AA", "box": null}, "outline_width": 6, "shadow_offset": 3, "layout": {"words_per_chunk": 3, "max_lines": 2, "position": "lower_middle", "offset_y": 0}, "highlight": {"mode": "word", "scale": 1.15, "box": false, "box_color": "#FF3B6B", "box_padding": 14}, "animation": {"in": "pop", "duration_ms": 120}, "emphasis": {"enabled": false}}
+
+  const openMap = async () => {
+    mockApi({ '/api/presets/styles': [boldPop] })
+    useDraft.setState({ script: 'Hello.' })
+    render(<MemoryRouter initialEntries={['/captions']}><App /></MemoryRouter>)
+    const group = await screen.findByRole('radiogroup', { name: 'Caption placement' })
+    return within(group)
+  }
+  const cell = (map: ReturnType<typeof within>, name: string) => map.getByRole('radio', { name })
+  const checked = (map: ReturnType<typeof within>) =>
+    map.getAllByRole('radio').filter((el: HTMLElement) => el.getAttribute('aria-checked') === 'true')
+  const tabbable = (map: ReturnType<typeof within>) =>
+    map.getAllByRole('radio').filter((el: HTMLElement) => el.getAttribute('tabindex') === '0')
+
+  it('makes the map one tab stop, on the selected position', async () => {
+    const map = await openMap()
+    expect(map.getAllByRole('radio')).toHaveLength(12)
+    // bold-pop starts at lower middle, centre
+    expect(cell(map, 'lower middle, centre')).toHaveAttribute('aria-checked', 'true')
+    expect(tabbable(map)).toEqual([cell(map, 'lower middle, centre')])
+    expect(map.getAllByRole('radio').filter((el: HTMLElement) => el.getAttribute('tabindex') === '-1')).toHaveLength(11)
+  })
+
+  it('moves focus and selection together with the arrow keys', async () => {
+    const map = await openMap()
+    const start = cell(map, 'lower middle, centre')
+    start.focus()
+    fireEvent.keyDown(start, { key: 'ArrowUp' })
+    expect(cell(map, 'middle, centre')).toHaveFocus()
+    expect(cell(map, 'middle, centre')).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.keyDown(cell(map, 'middle, centre'), { key: 'ArrowLeft' })
+    expect(cell(map, 'middle, left')).toHaveFocus()
+
+    fireEvent.keyDown(cell(map, 'middle, left'), { key: 'ArrowDown' })
+    fireEvent.keyDown(cell(map, 'lower middle, left'), { key: 'ArrowDown' })
+    expect(cell(map, 'bottom, left')).toHaveFocus()
+
+    fireEvent.keyDown(cell(map, 'bottom, left'), { key: 'ArrowRight' })
+    fireEvent.keyDown(cell(map, 'bottom, centre'), { key: 'ArrowRight' })
+    expect(cell(map, 'bottom, right')).toHaveFocus()
+    expect(checked(map)).toEqual([cell(map, 'bottom, right')])
+    expect(tabbable(map)).toEqual([cell(map, 'bottom, right')])
+    expect(useDraft.getState().captions.overrides).toMatchObject({ layout: { position: 'bottom', align_x: 'right' } })
+  })
+
+  it('stops at the edges and keeps arrow keys from scrolling the page', async () => {
+    const map = await openMap()
+    const start = cell(map, 'lower middle, centre')
+    start.focus()
+    fireEvent.keyDown(start, { key: 'ArrowDown' })
+    fireEvent.keyDown(cell(map, 'bottom, centre'), { key: 'ArrowDown' })
+    expect(cell(map, 'bottom, centre')).toHaveFocus()
+    expect(checked(map)).toEqual([cell(map, 'bottom, centre')])
+
+    fireEvent.keyDown(cell(map, 'bottom, centre'), { key: 'ArrowLeft' })
+    const prevented = fireEvent.keyDown(cell(map, 'bottom, left'), { key: 'ArrowLeft' })
+    expect(prevented).toBe(false) // false means preventDefault() was called
+    expect(cell(map, 'bottom, left')).toHaveFocus()
+    expect(checked(map)).toEqual([cell(map, 'bottom, left')])
+  })
+
+  it('keeps pointer selection working, and the keyboard returns to that selection', async () => {
+    const map = await openMap()
+    fireEvent.click(cell(map, 'top, right'))
+    expect(checked(map)).toEqual([cell(map, 'top, right')])
+    expect(tabbable(map)).toEqual([cell(map, 'top, right')])
+    cell(map, 'top, right').focus()
+    fireEvent.keyDown(cell(map, 'top, right'), { key: 'ArrowDown' })
+    expect(cell(map, 'middle, right')).toHaveFocus()
+    expect(checked(map)).toEqual([cell(map, 'middle, right')])
   })
 })

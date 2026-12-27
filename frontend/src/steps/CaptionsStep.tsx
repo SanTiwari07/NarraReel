@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { api, fontPreviewUrl } from '../api/client'
 import type { FormatInfo, StylePreset } from '../api/types'
 import { Banner, Button, ColorField, Field, Segmented, Slider, Switch } from '../components/ui'
@@ -238,21 +238,52 @@ function PlacementPad({
   wide: boolean
   onPick: (position: StylePreset['layout']['position'], align: StylePreset['layout']['align_x']) => void
 }) {
+  const cells = useRef<(HTMLButtonElement | null)[]>([])
+  const row = Math.max(0, PLACE_ROWS.findIndex((r) => r.id === position))
+  // Styles saved before horizontal alignment existed have no align_x; they are centred.
+  const col = Math.max(0, PLACE_COLS.findIndex((c) => c.id === (align ?? 'center')))
+  const selected = row * PLACE_COLS.length + col
+
+  // The map is one tab stop. Arrow keys move focus and selection together, like a radio group,
+  // and stop at the edges. preventDefault keeps the arrows from scrolling the page.
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const moves: Record<string, [number, number]> = {
+      ArrowUp: [-1, 0],
+      ArrowDown: [1, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1],
+    }
+    const move = moves[e.key]
+    if (!move) return
+    e.preventDefault()
+    const nextRow = Math.min(PLACE_ROWS.length - 1, Math.max(0, row + move[0]))
+    const nextCol = Math.min(PLACE_COLS.length - 1, Math.max(0, col + move[1]))
+    if (nextRow === row && nextCol === col) return
+    onPick(PLACE_ROWS[nextRow].id, PLACE_COLS[nextCol].id)
+    cells.current[nextRow * PLACE_COLS.length + nextCol]?.focus({ preventScroll: true })
+  }
+
   return (
-    <div className={`placement ${wide ? 'placement--wide' : ''}`} role="radiogroup" aria-label="Caption placement">
-      {PLACE_ROWS.map((row) =>
-        PLACE_COLS.map((col) => {
-          const on = row.id === position && col.id === align
+    <div className={'placement ' + (wide ? 'placement--wide' : '')} role="radiogroup" aria-label="Caption placement">
+      {PLACE_ROWS.map((r, ri) =>
+        PLACE_COLS.map((c, ci) => {
+          const index = ri * PLACE_COLS.length + ci
+          const on = index === selected
           return (
             <button
-              key={`${row.id}-${col.id}`}
+              key={r.id + '-' + c.id}
+              ref={(el) => {
+                cells.current[index] = el
+              }}
               type="button"
               role="radio"
               aria-checked={on}
-              aria-label={`${row.label}, ${col.label}`}
+              aria-label={r.label + ', ' + c.label}
+              tabIndex={on ? 0 : -1}
               className="placement__cell"
               style={wide ? { aspectRatio: '16 / 9' } : undefined}
-              onClick={() => onPick(row.id, col.id)}
+              onClick={() => onPick(r.id, c.id)}
+              onKeyDown={onKeyDown}
             />
           )
         }),
