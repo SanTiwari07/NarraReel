@@ -16,7 +16,7 @@ body:
     id: doctor
     attributes:
       label: Output of `narrareel doctor`
-      description: Paste the full output, including the NarraReel version on the first line.
+      description: Paste the full output, including the NarraReel version and runtime on the first line (use `narrareel doctor --fast` if Python ML checks hang).
       render: text
     validations:
       required: true
@@ -24,7 +24,7 @@ body:
     id: where
     attributes:
       label: Where did it happen?
-      options: [Web app, Command line, Docker, Colab]
+      options: [Web app, Command line, MCP server, Docker, Colab]
     validations:
       required: true
   - type: input
