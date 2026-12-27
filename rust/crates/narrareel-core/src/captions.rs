@@ -7,6 +7,73 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 
+// ------------------------------------------------------------------ formats, styles, fonts
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoFormat {
+    pub id: String,
+    pub name: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    #[serde(default = "default_fps")]
+    pub fps: u32,
+    #[serde(default)]
+    pub positions: HashMap<String, f64>,
+    #[serde(default = "default_max_text_width")]
+    pub max_text_width: f64,
+    #[serde(default)]
+    pub safe_zone: HashMap<String, f64>,
+    #[serde(default = "default_bold_pop")]
+    pub default_style: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+fn default_fps() -> u32 {
+    30
+}
+fn default_max_text_width() -> f64 {
+    0.84
+}
+fn default_bold_pop() -> String {
+    "bold-pop".to_string()
+}
+
+impl VideoFormat {
+    pub fn is_video(&self) -> bool {
+        self.width.unwrap_or(0) > 0 && self.height.unwrap_or(0) > 0
+    }
+
+    pub fn anchor_x(&self, align: &str, offset: i32) -> Result<(i32, i32, f64)> {
+        if !self.is_video() {
+            return Err(NarraReelError::Format(
+                "Audio-only exports have no caption position.".to_string(),
+            ));
+        }
+        let w = self.width.unwrap() as f64;
+        let margin = w * (1.0 - self.max_text_width) / 2.0;
+        match align {
+            "left" => Ok((margin.round() as i32 + offset, 4, w - 2.0 * margin)),
+            "right" => {
+                let right_safe = self.safe_zone.get("right").copied().unwrap_or(0.0) * w;
+                let edge = w - margin.max(right_safe);
+                Ok((edge.round() as i32 + offset, 6, edge - margin))
+            }
+            _ => Ok(((self.width.unwrap() / 2) as i32 + offset, 5, w * self.max_text_width)),
+        }
+    }
+
+    pub fn position_y(&self, position: &str, offset: i32) -> Result<i32> {
+        if !self.is_video() {
+            return Err(NarraReelError::Format(
+                "Audio-only exports have no caption position.".to_string(),
+            ));
+        }
+        let frac = self.positions.get(position).copied().unwrap_or(0.62);
+        Ok((self.height.unwrap() as f64 * frac).round() as i32 + offset)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FontSpec {
     #[serde(default = "default_font_id")]
@@ -325,6 +392,34 @@ struct FontManifestItem {
     ass_family: Option<String>,
     #[serde(default)]
     ass_bold: Option<bool>,
+}
+
+pub fn list_formats() -> Result<Vec<VideoFormat>> {
+    let dir = config::presets_dir().join("formats");
+    let mut entries: Vec<PathBuf> = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    entries.sort();
+    let mut out = Vec::new();
+    for p in entries {
+        let raw = fs::read_to_string(&p)?;
+        let fmt: VideoFormat = serde_json::from_str(&raw)
+            .map_err(|e| NarraReelError::Format(format!("Format preset {} is invalid: {e}", p.display())))?;
+        out.push(fmt);
+    }
+    Ok(out)
+}
+
+pub fn get_format(id: &str) -> Result<VideoFormat> {
+    let all = list_formats()?;
+    if let Some(found) = all.iter().find(|f| f.id == id) {
+        return Ok(found.clone());
+    }
+    let names = all.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(", ");
+    Err(NarraReelError::Format(format!(
+        "Unknown format '{id}'. Available: {names}."
+    )))
 }
 
 pub fn list_styles() -> Result<Vec<CaptionStyle>> {
