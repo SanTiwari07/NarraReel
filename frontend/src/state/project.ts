@@ -20,7 +20,7 @@ export interface Draft {
   emotionStrength: number
   voice: { engine: string; voice_id: string }
   format: string
-  captions: { preset: string; overrides: Overrides; font: string | null }
+  captions: { preset: string; overrides: Overrides; font: string | null; keep_emoji?: boolean }
   background: {
     type: 'solid' | 'transparent' | 'image' | 'video'
     color: string
@@ -29,7 +29,7 @@ export interface Draft {
     blur: number
     darken: number
   }
-  export: { video: 'mp4' | 'webm' | 'mov'; quality: 'fast' | 'balanced' | 'high' }
+  export: NonNullable<Project['export']>
 }
 
 export const DEFAULT_DRAFT: Draft = {
@@ -114,6 +114,7 @@ export const useDraft = create<DraftStore>()(
             preset: p.captions?.preset ?? 'bold-pop',
             overrides: (p.captions?.overrides as Overrides) ?? {},
             font: p.captions?.font ?? null,
+            keep_emoji: p.captions?.keep_emoji ?? false,
           },
           background: {
             type: p.background?.type ?? 'solid',
@@ -126,6 +127,8 @@ export const useDraft = create<DraftStore>()(
           export: {
             video: p.export?.video ?? 'mp4',
             quality: p.export?.quality ?? 'balanced',
+            fps: p.export?.fps,
+            loudness_lufs: p.export?.loudness_lufs,
           },
         })
       },
@@ -186,6 +189,7 @@ export function toProject(d: Draft): Project {
       preset: d.captions.preset,
       overrides: d.captions.overrides,
       font: d.captions.font,
+      keep_emoji: d.captions.keep_emoji ?? false,
     },
     background: {
       type: d.background.type,
@@ -194,13 +198,13 @@ export function toProject(d: Draft): Project {
       blur: d.background.blur,
       darken: d.background.darken,
     },
-    export: { video: d.export.video, quality: d.export.quality },
+    export: { ...d.export },
   } as Project
 }
 
 /** Everything that changes the narration audio. Same key = the voice can be reused. */
 export function voiceKey(d: Draft): string {
-  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.emotionRef, d.emotionStrength, d.speed, d.energy, d.targetSeconds, d.durationOption, d.timingOverrides])
+  return JSON.stringify([d.script, d.voice, d.voiceStyle, d.expressive, d.emotionRef, d.emotionStrength, d.speed, d.energy, d.targetSeconds, d.durationOption, d.timingOverrides, d.export.loudness_lufs])
 }
 
 /** A preset with the user's overrides folded in (for showing current control values). */
