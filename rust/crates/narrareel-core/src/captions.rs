@@ -208,6 +208,42 @@ pub fn get_font(id: &str) -> Result<FontInfo> {
         .ok_or_else(|| NarraReelError::Font(format!("Unknown font '{id}'.")))
 }
 
+pub fn add_user_font(data: &[u8], filename: &str) -> Result<FontInfo> {
+    let ext = std::path::Path::new(filename)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "ttf" && ext != "otf" {
+        return Err(NarraReelError::Font(
+            "Only .ttf and .otf font files are supported.".into(),
+        ));
+    }
+    ttf_parser::Face::parse(data, 0).map_err(|_| {
+        NarraReelError::Font("That file is not a valid .ttf or .otf font.".into())
+    })?;
+    let stem = std::path::Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("font");
+    let clean_stem = slugify(stem);
+    let safe_stem = if clean_stem.is_empty() {
+        "custom-font".to_string()
+    } else {
+        clean_stem
+    };
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(data);
+    let digest = format!("{:x}", h.finalize())[..8].to_string();
+    let dest = config::user_fonts_dir().join(format!("{safe_stem}-{digest}.{ext}"));
+    fs::write(&dest, data)?;
+    load_user_font(&dest).ok_or_else(|| {
+        let _ = fs::remove_file(&dest);
+        NarraReelError::Font("Saved font could not be loaded.".into())
+    })
+}
+
 pub fn copy_fonts_for_job(fonts: &[&FontInfo], dest_dir: &std::path::Path) -> Result<()> {
     fs::create_dir_all(dest_dir)?;
     for f in fonts {
