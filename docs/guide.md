@@ -70,6 +70,20 @@ Install extras into the same virtual environment used by the ML sidecar (`NARRAR
 </details>
 
 <details>
+<summary><b>pip</b></summary>
+
+With Python 3.10 or newer and [FFmpeg](install.md) installed:
+
+```bash
+pip install "narrareel[server,offline]"
+narrareel serve --open
+```
+
+This installs the Python version of the editor and command line. Use the guided setup for the native app and MCP server.
+
+</details>
+
+<details>
 <summary><b>Docker</b></summary>
 
 Run the published image, then open the link it prints. Use `:2.2.0` instead of `:latest` to stay on one version.
