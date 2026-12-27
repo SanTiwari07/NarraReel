@@ -230,3 +230,199 @@ pub fn inject_reactions(
     let collapsed = MULTI_SPACE_RE.replace_all(&out, " ");
     Some(collapsed.trim().to_string())
 }
+
+pub fn infer_mood(text: &str, is_first: bool, is_last: bool) -> Option<&'static str> {
+    let s = text.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let words = s.split_whitespace().count();
+    if s.contains("...") || s.contains('…') {
+        return Some("suspense");
+    }
+    if s.ends_with('!') || s.ends_with("!\"") || s.ends_with("!\u{201d}") {
+        return Some("excited");
+    }
+    if s.ends_with('?') || s.ends_with("?\"") || s.ends_with("?\u{201d}") {
+        return Some("curious");
+    }
+    if APOLOGY_RE.is_match(s) {
+        return Some("apology");
+    }
+    if RELIEF_RE.is_match(s) {
+        return Some("relief");
+    }
+    if DISCOVERY_RE.is_match(s) {
+        return Some("discovery");
+    }
+    if REASSURANCE_RE.is_match(s) {
+        return Some("reassurance");
+    }
+    if words <= 5 && !is_last {
+        return Some("dramatic");
+    }
+    if is_first {
+        return Some("curious");
+    }
+    if is_last {
+        return Some("warm");
+    }
+    None
+}
+
+pub fn get_mood_profile(mood: Option<&str>) -> MoodProfile {
+    match mood.unwrap_or("neutral") {
+        "curious" => MoodProfile {
+            chatterbox_exag: 0.55, chatterbox_cfg: 0.45, chatterbox_temp: 0.84, chatterbox_top_p: 0.96,
+            turbo_temp: 0.84, turbo_top_p: 0.95, qwen_temp: 0.92, qwen_top_p: 0.95, qwen_top_k: 50,
+            tempo: 1.00, gain_db: 0.3, eq: "highpass=f=75,equalizer=f=3200:t=q:w=1.2:g=0.8",
+            pause_after: 0.44, edge_delta: (0, 2, 0), emotion_ref_ratio: 0.45,
+        },
+        "suspense" => MoodProfile {
+            chatterbox_exag: 0.26, chatterbox_cfg: 0.62, chatterbox_temp: 0.72, chatterbox_top_p: 0.92,
+            turbo_temp: 0.72, turbo_top_p: 0.92, qwen_temp: 0.80, qwen_top_p: 0.92, qwen_top_k: 40,
+            tempo: 0.94, gain_db: -1.6, eq: "highpass=f=70,equalizer=f=240:t=q:w=1.1:g=1.5,equalizer=f=4500:t=q:w=1.2:g=-1.2",
+            pause_after: 0.62, edge_delta: (-7, -4, -5), emotion_ref_ratio: 0.50,
+        },
+        "whisper" => MoodProfile {
+            chatterbox_exag: 0.22, chatterbox_cfg: 0.65, chatterbox_temp: 0.68, chatterbox_top_p: 0.90,
+            turbo_temp: 0.68, turbo_top_p: 0.90, qwen_temp: 0.75, qwen_top_p: 0.90, qwen_top_k: 35,
+            tempo: 0.92, gain_db: -3.4, eq: "highpass=f=70,equalizer=f=220:t=q:w=1.1:g=1.8,equalizer=f=5000:t=q:w=1.2:g=-1.5",
+            pause_after: 0.62, edge_delta: (-9, -5, -8), emotion_ref_ratio: 0.50,
+        },
+        "excited" => MoodProfile {
+            chatterbox_exag: 0.82, chatterbox_cfg: 0.28, chatterbox_temp: 0.92, chatterbox_top_p: 0.98,
+            turbo_temp: 0.90, turbo_top_p: 0.96, qwen_temp: 1.02, qwen_top_p: 0.96, qwen_top_k: 65,
+            tempo: 1.05, gain_db: 1.8, eq: "highpass=f=85,equalizer=f=3800:t=q:w=1.2:g=1.6",
+            pause_after: 0.40, edge_delta: (6, 5, 5), emotion_ref_ratio: 0.50,
+        },
+        "warm" => MoodProfile {
+            chatterbox_exag: 0.46, chatterbox_cfg: 0.48, chatterbox_temp: 0.78, chatterbox_top_p: 0.95,
+            turbo_temp: 0.78, turbo_top_p: 0.94, qwen_temp: 0.86, qwen_top_p: 0.94, qwen_top_k: 45,
+            tempo: 0.98, gain_db: -0.4, eq: "highpass=f=75,equalizer=f=260:t=q:w=1.1:g=1.0,equalizer=f=3500:t=q:w=1.2:g=0.6",
+            pause_after: 0.42, edge_delta: (-2, 0, 0), emotion_ref_ratio: 0.45,
+        },
+        "calm" => MoodProfile {
+            chatterbox_exag: 0.30, chatterbox_cfg: 0.55, chatterbox_temp: 0.72, chatterbox_top_p: 0.92,
+            turbo_temp: 0.74, turbo_top_p: 0.92, qwen_temp: 0.80, qwen_top_p: 0.92, qwen_top_k: 40,
+            tempo: 0.96, gain_db: -1.0, eq: "highpass=f=75,equalizer=f=250:t=q:w=1.1:g=0.8,equalizer=f=4200:t=q:w=1.2:g=-0.6",
+            pause_after: 0.48, edge_delta: (-4, -2, -2), emotion_ref_ratio: 0.45,
+        },
+        "dramatic" => MoodProfile {
+            chatterbox_exag: 0.72, chatterbox_cfg: 0.34, chatterbox_temp: 0.88, chatterbox_top_p: 0.96,
+            turbo_temp: 0.86, turbo_top_p: 0.95, qwen_temp: 0.95, qwen_top_p: 0.95, qwen_top_k: 55,
+            tempo: 0.97, gain_db: 1.0, eq: "highpass=f=75,equalizer=f=220:t=q:w=1.1:g=1.2,equalizer=f=3400:t=q:w=1.2:g=1.1",
+            pause_after: 0.52, edge_delta: (-2, 2, 3), emotion_ref_ratio: 0.50,
+        },
+        "sad" => MoodProfile {
+            chatterbox_exag: 0.28, chatterbox_cfg: 0.58, chatterbox_temp: 0.70, chatterbox_top_p: 0.91,
+            turbo_temp: 0.70, turbo_top_p: 0.91, qwen_temp: 0.78, qwen_top_p: 0.91, qwen_top_k: 38,
+            tempo: 0.93, gain_db: -2.2, eq: "highpass=f=70,equalizer=f=230:t=q:w=1.1:g=1.2,equalizer=f=4200:t=q:w=1.2:g=-1.0",
+            pause_after: 0.58, edge_delta: (-6, -4, -4), emotion_ref_ratio: 0.50,
+        },
+        "reassurance" => MoodProfile {
+            chatterbox_exag: 0.38, chatterbox_cfg: 0.54, chatterbox_temp: 0.74, chatterbox_top_p: 0.93,
+            turbo_temp: 0.75, turbo_top_p: 0.93, qwen_temp: 0.82, qwen_top_p: 0.93, qwen_top_k: 42,
+            tempo: 0.95, gain_db: -1.2, eq: "highpass=f=72,equalizer=f=250:t=q:w=1.1:g=1.3,equalizer=f=4400:t=q:w=1.2:g=-0.8",
+            pause_after: 0.60, edge_delta: (-5, -1, -2), emotion_ref_ratio: 0.50,
+        },
+        "discovery" => MoodProfile {
+            chatterbox_exag: 0.70, chatterbox_cfg: 0.36, chatterbox_temp: 0.90, chatterbox_top_p: 0.97,
+            turbo_temp: 0.88, turbo_top_p: 0.96, qwen_temp: 0.98, qwen_top_p: 0.96, qwen_top_k: 60,
+            tempo: 1.03, gain_db: 1.2, eq: "highpass=f=80,equalizer=f=3400:t=q:w=1.2:g=1.3",
+            pause_after: 0.46, edge_delta: (4, 4, 3), emotion_ref_ratio: 0.50,
+        },
+        "joy" => MoodProfile {
+            chatterbox_exag: 0.84, chatterbox_cfg: 0.28, chatterbox_temp: 0.94, chatterbox_top_p: 0.98,
+            turbo_temp: 0.92, turbo_top_p: 0.97, qwen_temp: 1.04, qwen_top_p: 0.97, qwen_top_k: 68,
+            tempo: 1.05, gain_db: 2.0, eq: "highpass=f=85,equalizer=f=3600:t=q:w=1.2:g=1.5",
+            pause_after: 0.44, edge_delta: (6, 6, 5), emotion_ref_ratio: 0.50,
+        },
+        "nostalgia" => MoodProfile {
+            chatterbox_exag: 0.32, chatterbox_cfg: 0.56, chatterbox_temp: 0.72, chatterbox_top_p: 0.92,
+            turbo_temp: 0.72, turbo_top_p: 0.92, qwen_temp: 0.80, qwen_top_p: 0.92, qwen_top_k: 40,
+            tempo: 0.94, gain_db: -2.0, eq: "highpass=f=70,equalizer=f=240:t=q:w=1.1:g=1.4,equalizer=f=4300:t=q:w=1.2:g=-1.1",
+            pause_after: 0.64, edge_delta: (-6, -3, -4), emotion_ref_ratio: 0.50,
+        },
+        "amusement" => MoodProfile {
+            chatterbox_exag: 0.62, chatterbox_cfg: 0.40, chatterbox_temp: 0.88, chatterbox_top_p: 0.96,
+            turbo_temp: 0.88, turbo_top_p: 0.96, qwen_temp: 0.95, qwen_top_p: 0.95, qwen_top_k: 58,
+            tempo: 1.01, gain_db: 0.5, eq: "highpass=f=80,equalizer=f=3000:t=q:w=1.2:g=0.9",
+            pause_after: 0.48, edge_delta: (2, 2, 1), emotion_ref_ratio: 0.50,
+        },
+        "relief" => MoodProfile {
+            chatterbox_exag: 0.42, chatterbox_cfg: 0.52, chatterbox_temp: 0.78, chatterbox_top_p: 0.94,
+            turbo_temp: 0.76, turbo_top_p: 0.94, qwen_temp: 0.85, qwen_top_p: 0.94, qwen_top_k: 45,
+            tempo: 0.96, gain_db: -1.0, eq: "highpass=f=74,equalizer=f=260:t=q:w=1.1:g=1.1,equalizer=f=4600:t=q:w=1.2:g=-0.5",
+            pause_after: 0.56, edge_delta: (-3, -1, -2), emotion_ref_ratio: 0.50,
+        },
+        "frustration" => MoodProfile {
+            chatterbox_exag: 0.74, chatterbox_cfg: 0.34, chatterbox_temp: 0.86, chatterbox_top_p: 0.95,
+            turbo_temp: 0.85, turbo_top_p: 0.95, qwen_temp: 0.94, qwen_top_p: 0.94, qwen_top_k: 52,
+            tempo: 1.02, gain_db: 1.3, eq: "highpass=f=85,equalizer=f=2800:t=q:w=1.2:g=1.5",
+            pause_after: 0.66, edge_delta: (3, 2, 4), emotion_ref_ratio: 0.45,
+        },
+        "pride" => MoodProfile {
+            chatterbox_exag: 0.56, chatterbox_cfg: 0.44, chatterbox_temp: 0.80, chatterbox_top_p: 0.95,
+            turbo_temp: 0.80, turbo_top_p: 0.94, qwen_temp: 0.88, qwen_top_p: 0.94, qwen_top_k: 48,
+            tempo: 0.95, gain_db: 0.8, eq: "highpass=f=72,equalizer=f=220:t=q:w=1.1:g=1.3,equalizer=f=3200:t=q:w=1.2:g=0.9",
+            pause_after: 0.62, edge_delta: (-4, 0, 2), emotion_ref_ratio: 0.50,
+        },
+        "wonder" => MoodProfile {
+            chatterbox_exag: 0.52, chatterbox_cfg: 0.46, chatterbox_temp: 0.84, chatterbox_top_p: 0.96,
+            turbo_temp: 0.82, turbo_top_p: 0.95, qwen_temp: 0.90, qwen_top_p: 0.95, qwen_top_k: 52,
+            tempo: 0.94, gain_db: -0.8, eq: "highpass=f=74,equalizer=f=280:t=q:w=1.1:g=0.9,equalizer=f=3800:t=q:w=1.2:g=0.8",
+            pause_after: 0.54, edge_delta: (-4, 3, -1), emotion_ref_ratio: 0.50,
+        },
+        "apology" => MoodProfile {
+            chatterbox_exag: 0.34, chatterbox_cfg: 0.56, chatterbox_temp: 0.72, chatterbox_top_p: 0.92,
+            turbo_temp: 0.72, turbo_top_p: 0.92, qwen_temp: 0.80, qwen_top_p: 0.92, qwen_top_k: 40,
+            tempo: 0.94, gain_db: -1.6, eq: "highpass=f=72,equalizer=f=250:t=q:w=1.1:g=1.2,equalizer=f=4400:t=q:w=1.2:g=-0.9",
+            pause_after: 0.58, edge_delta: (-5, -3, -3), emotion_ref_ratio: 0.50,
+        },
+        "tender" => MoodProfile {
+            chatterbox_exag: 0.28, chatterbox_cfg: 0.58, chatterbox_temp: 0.70, chatterbox_top_p: 0.91,
+            turbo_temp: 0.70, turbo_top_p: 0.91, qwen_temp: 0.78, qwen_top_p: 0.91, qwen_top_k: 38,
+            tempo: 0.93, gain_db: -2.6, eq: "highpass=f=70,equalizer=f=230:t=q:w=1.1:g=1.5,equalizer=f=4800:t=q:w=1.2:g=-1.2",
+            pause_after: 0.60, edge_delta: (-7, -3, -5), emotion_ref_ratio: 0.50,
+        },
+        "urgent" => MoodProfile {
+            chatterbox_exag: 0.72, chatterbox_cfg: 0.34, chatterbox_temp: 0.86, chatterbox_top_p: 0.96,
+            turbo_temp: 0.86, turbo_top_p: 0.95, qwen_temp: 0.94, qwen_top_p: 0.95, qwen_top_k: 54,
+            tempo: 1.05, gain_db: 1.2, eq: "highpass=f=85,equalizer=f=3200:t=q:w=1.2:g=1.3",
+            pause_after: 0.32, edge_delta: (6, 3, 3), emotion_ref_ratio: 0.45,
+        },
+        "dry" => MoodProfile {
+            chatterbox_exag: 0.34, chatterbox_cfg: 0.58, chatterbox_temp: 0.70, chatterbox_top_p: 0.90,
+            turbo_temp: 0.72, turbo_top_p: 0.90, qwen_temp: 0.80, qwen_top_p: 0.90, qwen_top_k: 36,
+            tempo: 0.99, gain_db: -0.4, eq: "highpass=f=80,equalizer=f=2600:t=q:w=1.2:g=0.5",
+            pause_after: 0.46, edge_delta: (-1, -2, -1), emotion_ref_ratio: 0.45,
+        },
+        _ => MoodProfile {
+            chatterbox_exag: 0.45, chatterbox_cfg: 0.50, chatterbox_temp: 0.80, chatterbox_top_p: 0.95,
+            turbo_temp: 0.80, turbo_top_p: 0.95, qwen_temp: 0.88, qwen_top_p: 0.95, qwen_top_k: 50,
+            tempo: 1.00, gain_db: 0.0, eq: "highpass=f=75",
+            pause_after: 0.34, edge_delta: (0, 0, 0), emotion_ref_ratio: 0.0,
+        },
+    }
+}
+
+pub fn mood_tempo(mood: Option<&str>) -> f64 {
+    get_mood_profile(mood).tempo
+}
+
+pub fn mood_gain_db(mood: Option<&str>) -> f64 {
+    if mood.is_none() {
+        return 0.0;
+    }
+    get_mood_profile(mood).gain_db
+}
+
+pub fn mood_eq_filter(mood: Option<&str>) -> Option<&'static str> {
+    let m = mood?;
+    if MOOD_TAGS.contains(&m) {
+        Some(get_mood_profile(Some(m)).eq)
+    } else {
+        None
+    }
+}
