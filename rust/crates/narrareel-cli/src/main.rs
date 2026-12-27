@@ -274,6 +274,25 @@ enum Commands {
         json: bool,
     },
 
+    /// Start the NarraReel web app and HTTP/SSE API.
+    Serve {
+        /// Bind address (default 127.0.0.1)
+        #[arg(long)]
+        host: Option<String>,
+        /// Port (default 8765)
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
+        port: Option<u16>,
+        /// Open the app in your browser
+        #[arg(long = "open")]
+        open_browser: bool,
+        /// Allow the Vite dev server (CORS)
+        #[arg(long)]
+        dev: bool,
+        /// Public demo mode: short scripts, no uploads or cloning
+        #[arg(long)]
+        demo: bool,
+    },
+
     /// Save a recording as a cloned voice.
     Clone {
         /// Recording file: WAV, MP3, M4A...
@@ -354,6 +373,18 @@ fn parse_overrides(pairs: &[String]) -> Result<HashMap<String, Value>> {
     Ok(root.into_iter().collect())
 }
 
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn confirm(prompt: &str, default_yes: bool) -> Result<bool> {
     if !io::stdin().is_terminal() {
         return Ok(false);
@@ -371,6 +402,49 @@ fn confirm(prompt: &str, default_yes: bool) -> Result<bool> {
         return Ok(default_yes);
     }
     Ok(matches!(low.as_str(), "y" | "yes"))
+}
+
+/// Safely open an http(s) URL in the user's browser without invoking any shell interpreter.
+fn open_url_in_browser(url: &str) {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *const std::ffi::c_void,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain([0]).collect();
+        let file: Vec<u16> = OsStr::new(url).encode_wide().chain([0]).collect();
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1, // SW_SHOWNORMAL
+            );
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
 }
 
 fn free_disk_gb(path: &Path) -> Option<f64> {
@@ -1239,6 +1313,73 @@ fn run(cli: Cli) -> Result<i32> {
                 };
                 println!("{:<10} {:<28} {size}", f.id, f.name);
             }
+            Ok(0)
+        }
+
+        Commands::Serve {
+            host,
+            port,
+            open_browser,
+            dev,
+            demo,
+        } => {
+            let settings = config::load_settings();
+            let bind = host.unwrap_or(settings.host);
+            let number = port.unwrap_or(settings.port);
+            let token = settings
+                .token
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+            if !is_loopback_host(&bind) {
+                if token.is_none() {
+                    return Err(NarraReelError::Script(format!(
+                        "Binding to {bind} exposes NarraReel to your network. Set NARRAREEL_TOKEN to a secret first, or use --host 127.0.0.1."
+                    )));
+                }
+                eprintln!(
+                    "Warning: listening on {bind}; anyone with the token can use this server."
+                );
+            }
+            let bind_for_cb = bind.clone();
+            let token_for_cb = token.clone();
+            let on_ready = if open_browser {
+                Some(move |bound: std::net::SocketAddr| {
+                    let bare = bind_for_cb
+                        .trim()
+                        .trim_start_matches('[')
+                        .trim_end_matches(']');
+                    let host_part = if bare.contains(':') {
+                        format!("[{bare}]")
+                    } else {
+                        bare.to_string()
+                    };
+                    let url = match &token_for_cb {
+                        Some(t) => format!(
+                            "http://{host_part}:{}/?token={}",
+                            bound.port(),
+                            percent_encode_query(t)
+                        ),
+                        None => format!("http://{host_part}:{}", bound.port()),
+                    };
+                    std::thread::spawn(move || open_url_in_browser(&url));
+                })
+            } else {
+                None
+            };
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(narrareel_server::serve_with_ready(
+                &bind,
+                number,
+                ServerOptions {
+                    dev,
+                    demo,
+                    token,
+                    ..Default::default()
+                },
+                on_ready,
+            ))?;
             Ok(0)
         }
 
