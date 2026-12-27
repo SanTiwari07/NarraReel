@@ -39,6 +39,400 @@ pub(crate) fn apply_no_window(cmd: &mut Command) {
     }
 }
 
+// ------------------------------------------------------------------ ffmpeg discovery
+
+pub fn find_ffmpeg() -> Result<PathBuf> {
+    let settings = config::load_settings();
+    if let Some(custom) = settings.ffmpeg {
+        let p = PathBuf::from(&custom);
+        if p.is_file() {
+            return Ok(p);
+        }
+        if let Some(found) = config::find_on_path(&custom) {
+            return Ok(found);
+        }
+        return Err(NarraReelError::DependencyMissing(
+            "ffmpeg".to_string(),
+            format!("Configured ffmpeg not found at '{custom}'."),
+        ));
+    }
+    config::find_on_path("ffmpeg").ok_or_else(|| {
+        NarraReelError::DependencyMissing(
+            "ffmpeg".to_string(),
+            "Install ffmpeg (Windows: `winget install Gyan.FFmpeg`; macOS: `brew install ffmpeg`)."
+                .to_string(),
+        )
+    })
+}
+
+pub fn find_ffprobe() -> Result<PathBuf> {
+    let settings = config::load_settings();
+    if let Some(custom) = settings.ffprobe {
+        let p = PathBuf::from(&custom);
+        if p.is_file() {
+            return Ok(p);
+        }
+        if let Some(found) = config::find_on_path(&custom) {
+            return Ok(found);
+        }
+    }
+    if let Some(p) = config::find_on_path("ffprobe") {
+        return Ok(p);
+    }
+    if let Ok(ff) = find_ffmpeg() {
+        if let Some(parent) = ff.parent() {
+            for name in ["ffprobe.exe", "ffprobe"] {
+                let cand = parent.join(name);
+                if cand.is_file() {
+                    return Ok(cand);
+                }
+            }
+        }
+    }
+    Err(NarraReelError::DependencyMissing(
+        "ffprobe".to_string(),
+        "Install ffmpeg (which includes ffprobe).".to_string(),
+    ))
+}
+
+pub fn ffmpeg_available() -> bool {
+    find_ffmpeg().is_ok() && find_ffprobe().is_ok()
+}
+
+pub fn ffmpeg_version() -> Result<String> {
+    let ff = find_ffmpeg()?;
+    let mut cmd = Command::new(ff);
+    cmd.arg("-version");
+    apply_no_window(&mut cmd);
+    let out = cmd.output()?;
+    let first = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let parts: Vec<&str> = first.split_whitespace().collect();
+    if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("ffmpeg") && parts[1] == "version" {
+        Ok(parts[2].to_string())
+    } else {
+        Ok(first)
+    }
+}
+
+pub fn has_libass() -> bool {
+    let Ok(ff) = find_ffmpeg() else {
+        return false;
+    };
+    if let Ok(guard) = LIBASS_CACHE.lock() {
+        if let Some(&cached) = guard.get(&ff) {
+            return cached;
+        }
+    }
+    let mut cmd = Command::new(&ff);
+    cmd.args(["-hide_banner", "-filters"]);
+    apply_no_window(&mut cmd);
+    let Ok(out) = cmd.output() else {
+        return false;
+    };
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let ok = txt
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some("subtitles"));
+    if let Ok(mut guard) = LIBASS_CACHE.lock() {
+        guard.insert(ff, ok);
+    }
+    ok
+}
+
+pub fn probe_duration(path: &Path) -> Result<f64> {
+    let probe = find_ffprobe()?;
+    let mut cmd = Command::new(probe);
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+    ])
+    .arg(path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    apply_no_window(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let t_out = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let t_err = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = t_out.join();
+            let _ = t_err.join();
+            return Err(NarraReelError::FFmpeg("ffprobe timed out.".to_string()));
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    let stdout = t_out.join().unwrap_or_default();
+    let stderr = t_err.join().unwrap_or_default();
+    if !status.success() {
+        return Err(NarraReelError::FFmpeg(
+            String::from_utf8_lossy(&stderr).trim().to_string(),
+        ));
+    }
+    let s = String::from_utf8_lossy(&stdout);
+    s.trim()
+        .parse::<f64>()
+        .map_err(|e| NarraReelError::FFmpeg(format!("Could not parse duration: {e}")))
+}
+
+pub fn run_ffmpeg(
+    args: &[&str],
+    input: Option<&[u8]>,
+    cwd: Option<&Path>,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    run_ffmpeg_with_timeout(args, input, cwd, None)
+}
+
+pub fn run_ffmpeg_with_timeout(
+    args: &[&str],
+    input: Option<&[u8]>,
+    cwd: Option<&Path>,
+    timeout: Option<Duration>,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let ff = find_ffmpeg()?;
+    let mut cmd = Command::new(ff);
+    cmd.args(["-hide_banner", "-y"]);
+    if input.is_none() {
+        cmd.arg("-nostdin");
+    }
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    apply_no_window(&mut cmd);
+
+    let mut child = cmd.spawn()?;
+    let writer = if let Some(bytes) = input {
+        let owned = bytes.to_vec();
+        let mut stdin = child.stdin.take();
+        Some(thread::spawn(move || {
+            if let Some(ref mut s) = stdin {
+                let _ = s.write_all(&owned);
+            }
+        }))
+    } else {
+        None
+    };
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let t_out = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let t_err = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = timeout.map(|d| Instant::now() + d);
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(w) = writer {
+                    let _ = w.join();
+                }
+                let _ = t_out.join();
+                let _ = t_err.join();
+                return Err(NarraReelError::FFmpeg(format!(
+                    "ffmpeg timed out after {}s.",
+                    timeout.unwrap().as_secs()
+                )));
+            }
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
+    let stdout = t_out.join().unwrap_or_default();
+    let stderr = t_err.join().unwrap_or_default();
+
+    if !status.success() {
+        let tail = String::from_utf8_lossy(&stderr);
+        let msg = tail
+            .lines()
+            .rev()
+            .take(15)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(NarraReelError::FFmpeg(format!(
+            "ffmpeg failed (exit {:?}): {msg}",
+            status.code()
+        )));
+    }
+    Ok((stdout, stderr))
+}
+
+fn samples_to_le_bytes(samples: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(samples.len() * 4);
+    for &s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+pub(crate) fn le_bytes_to_samples(bytes: &[u8]) -> Vec<f32> {
+    let (frames, _) = bytes.as_chunks::<4>();
+    frames.iter().copied().map(f32::from_le_bytes).collect()
+}
+
+pub fn decode_to_float32_path(path: &Path, sr: u32) -> Result<Vec<f32>> {
+    let p_str = path.to_string_lossy();
+    let sr_str = sr.to_string();
+    let (stdout, _) = run_ffmpeg(
+        &[
+            "-v", "error", "-i", &p_str, "-ac", "1", "-ar", &sr_str, "-f", "f32le", "pipe:1",
+        ],
+        None,
+        None,
+    )?;
+    Ok(le_bytes_to_samples(&stdout))
+}
+
+pub fn decode_to_float32_bytes(data: &[u8], sr: u32) -> Result<Vec<f32>> {
+    let sr_str = sr.to_string();
+    let (stdout, _) = run_ffmpeg(
+        &[
+            "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", &sr_str, "-f", "f32le", "pipe:1",
+        ],
+        Some(data),
+        None,
+    )?;
+    Ok(le_bytes_to_samples(&stdout))
+}
+
+fn pipe_filter(samples: &[f32], sr: u32, af: &str, out_sr: Option<u32>) -> Result<Vec<f32>> {
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sr_str = sr.to_string();
+    let out_sr_str = out_sr.unwrap_or(sr).to_string();
+    let raw = samples_to_le_bytes(samples);
+    let (stdout, _) = run_ffmpeg(
+        &[
+            "-v",
+            "error",
+            "-f",
+            "f32le",
+            "-ar",
+            &sr_str,
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-af",
+            af,
+            "-ar",
+            &out_sr_str,
+            "-ac",
+            "1",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ],
+        Some(&raw),
+        None,
+    )?;
+    Ok(le_bytes_to_samples(&stdout))
+}
+
+pub fn resample(samples: &[f32], sr_from: u32, sr_to: u32) -> Result<Vec<f32>> {
+    if sr_from == sr_to || samples.is_empty() {
+        return Ok(samples.to_vec());
+    }
+    pipe_filter(samples, sr_from, "anull", Some(sr_to))
+}
+
+// ------------------------------------------------------------------ silence & room tone
+
+pub fn trim_silence(
+    samples: &[f32],
+    sr: u32,
+    threshold_db: f64,
+    pad_ms: f64,
+) -> (Vec<f32>, f64) {
+    if samples.is_empty() {
+        return (Vec::new(), 0.0);
+    }
+    let frame = ((sr as f64 * 0.010) as usize).max(1);
+    let n = samples.len() / frame;
+    if n == 0 {
+        return (samples.to_vec(), 0.0);
+    }
+    let thresh = 10.0_f64.powf(threshold_db / 20.0);
+    let mut first_loud: Option<usize> = None;
+    let mut last_loud: Option<usize> = None;
+    for f in 0..n {
+        let slice = &samples[f * frame..(f + 1) * frame];
+        let mean_sq = slice.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / frame as f64;
+        if mean_sq.sqrt() > thresh {
+            if first_loud.is_none() {
+                first_loud = Some(f);
+            }
+            last_loud = Some(f);
+        }
+    }
+    let (Some(lo_f), Some(hi_f)) = (first_loud, last_loud) else {
+        let sliver = ((sr as f64 * 0.05) as usize).min(samples.len());
+        return (samples[..sliver].to_vec(), 0.0);
+    };
+    let pad = (sr as f64 * pad_ms / 1000.0) as usize;
+    let start = (lo_f * frame).saturating_sub(pad);
+    let end = ((hi_f + 1) * frame + pad).min(samples.len());
+    (samples[start..end].to_vec(), start as f64 / sr as f64)
+}
+
 // ------------------------------------------------------------------ WAV & MP3
 
 pub fn write_wav(path: &Path, samples: &[f32], sr: u32) -> Result<()> {
@@ -94,4 +488,15 @@ pub fn read_wav(path: &Path) -> Result<(Vec<f32>, u32)> {
         .map(|frame| frame.iter().sum::<f32>() / ch as f32)
         .collect();
     Ok((mono, spec.sample_rate))
+}
+
+pub fn encode_mp3(wav: &Path, mp3: &Path, bitrate: &str) -> Result<PathBuf> {
+    let w = wav.to_string_lossy();
+    let m = mp3.to_string_lossy();
+    run_ffmpeg(
+        &["-v", "error", "-i", &w, "-c:a", "libmp3lame", "-b:a", bitrate, &m],
+        None,
+        None,
+    )?;
+    Ok(mp3.to_path_buf())
 }
