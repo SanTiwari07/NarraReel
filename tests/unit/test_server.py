@@ -305,6 +305,18 @@ def test_unknown_job_and_missing_narration_for_rerender(client):
     assert r.status_code == 400 and "no longer available" in r.json()["error"]
 
 
+@pytest.mark.parametrize("path", [
+    "/api/project/validate", "/api/preview/frame", "/api/jobs", "/api/jobs/old/rerender",
+])
+def test_invalid_project_settings_fail_before_rendering(client, path):
+    for changes in [
+        {"format": "unknown"},
+        {"voice": {**PROJECT["voice"], "emotion_ref": "invalid.wav"}},
+    ]:
+        response = client.post(path, json={"project": {**PROJECT, **changes}})
+        assert response.status_code == 422
+
+
 def test_project_validate(client):
     ok = client.post("/api/project/validate", json={"project": PROJECT})
     assert ok.status_code == 200 and ok.json()["format"] == "reels"

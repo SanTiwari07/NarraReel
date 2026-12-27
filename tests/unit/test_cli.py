@@ -121,6 +121,16 @@ def test_reject_invalid_speed_at_the_command_line(script_file, command, speed):
     assert result.exit_code == 2 and "speed" in result.output
 
 
+@pytest.mark.parametrize("extra", [[], ["--demo"]])
+def test_network_serve_requires_token_even_in_demo(monkeypatch, extra):
+    import uvicorn
+
+    monkeypatch.setenv("NARRAREEL_TOKEN", "   ")
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self: pytest.fail("unexpected bind"))
+    result = runner.invoke(app, ["serve", "--host", "0.0.0.0", *extra])
+    assert result.exit_code == 1 and "NARRAREEL_TOKEN" in result.output
+
+
 @pytest.mark.parametrize("started", [False, True])
 def test_serve_announces_and_opens_only_after_binding(monkeypatch, started):
     import asyncio
