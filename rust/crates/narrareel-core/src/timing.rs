@@ -146,3 +146,181 @@ fn token_weights(tokens: &[Token]) -> Vec<f64> {
         .map(|t| t.norm.chars().count().max(1) as f64)
         .collect()
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpTag {
+    Equal,
+    Replace,
+    Delete,
+    Insert,
+}
+
+/// Compute global LCS-based diff opcodes matching Python's `difflib.SequenceMatcher.get_opcodes`.
+fn sequence_opcodes(a: &[&str], b: &[&str]) -> Vec<(OpTag, usize, usize, usize, usize)> {
+    let m = a.len();
+    let n = b.len();
+    let cols = n + 1;
+    let mut dp = vec![0u32; (m + 1) * cols];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * cols + j] = if a[i] == b[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+
+    // Extract contiguous matching blocks (ai, bj, len).
+    let mut blocks: Vec<(usize, usize, usize)> = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < m && j < n {
+        if a[i] == b[j] {
+            let (ai, bj) = (i, j);
+            while i < m && j < n && a[i] == b[j] {
+                i += 1;
+                j += 1;
+            }
+            blocks.push((ai, bj, i - ai));
+        } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    blocks.push((m, n, 0));
+
+    let mut ops = Vec::new();
+    let (mut cur_i, mut cur_j) = (0usize, 0usize);
+    for (ai, bj, size) in blocks {
+        if cur_i < ai && cur_j < bj {
+            ops.push((OpTag::Replace, cur_i, ai, cur_j, bj));
+        } else if cur_i < ai {
+            ops.push((OpTag::Delete, cur_i, ai, cur_j, bj));
+        } else if cur_j < bj {
+            ops.push((OpTag::Insert, cur_i, ai, cur_j, bj));
+        }
+        cur_i = ai + size;
+        cur_j = bj + size;
+        if size > 0 {
+            ops.push((OpTag::Equal, ai, cur_i, bj, cur_j));
+        }
+    }
+    ops
+}
+
+pub fn map_words_to_tokens(
+    tokens: &[Token],
+    engine_words: &[(String, f64, f64)],
+    span: (f64, f64),
+) -> Vec<(f64, f64)> {
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let ew: Vec<(String, f64, f64)> = engine_words
+        .iter()
+        .filter_map(|(w, s, e)| {
+            let folded = fold(w);
+            if folded.is_empty() {
+                None
+            } else {
+                Some((folded, *s, *e))
+            }
+        })
+        .collect();
+    if ew.is_empty() {
+        return fill_gaps(&vec![None; tokens.len()], tokens, span);
+    }
+
+    let a: Vec<&str> = tokens.iter().map(|t| t.norm.as_str()).collect();
+    let b: Vec<&str> = ew.iter().map(|(w, _, _)| w.as_str()).collect();
+    let mut times: Vec<Option<(f64, f64)>> = vec![None; tokens.len()];
+    let mut extra_after: HashMap<usize, f64> = HashMap::new();
+
+    for (tag, i1, i2, j1, j2) in sequence_opcodes(&a, &b) {
+        match tag {
+            OpTag::Equal => {
+                for k in 0..(i2 - i1) {
+                    times[i1 + k] = Some((ew[j1 + k].1, ew[j1 + k].2));
+                }
+            }
+            OpTag::Replace => {
+                if i2 - i1 == j2 - j1 {
+                    for k in 0..(i2 - i1) {
+                        times[i1 + k] = Some((ew[j1 + k].1, ew[j1 + k].2));
+                    }
+                } else {
+                    let start = ew[j1].1;
+                    let end = ew[j2 - 1].2;
+                    let w = token_weights(&tokens[i1..i2]);
+                    let total: f64 = w.iter().sum::<f64>().max(1.0);
+                    let mut cursor = start;
+                    for k in 0..(i2 - i1) {
+                        let share = (end - start) * w[k] / total;
+                        times[i1 + k] = Some((cursor, cursor + share));
+                        cursor += share;
+                    }
+                }
+            }
+            OpTag::Insert if i1 > 0 => {
+                let end = ew[j2 - 1].2;
+                extra_after
+                    .entry(i1 - 1)
+                    .and_modify(|cur| *cur = cur.max(end))
+                    .or_insert(end);
+            }
+            _ => {}
+        }
+    }
+
+    for (idx, end) in extra_after {
+        if let Some((s, e)) = times[idx] {
+            times[idx] = Some((s, e.max(end)));
+        }
+    }
+
+    fill_gaps(&times, tokens, span)
+}
+
+/// Map native/aligned word timestamps back onto exact script tokens using global sequence alignment.
+#[allow(clippy::too_many_arguments)]
+pub fn native_timings(
+    tokens: &[Token],
+    first_token_idx: usize,
+    raw_words: &[(String, f64, f64)],
+    clip_start: f64,
+    trim_offset: f64,
+    tempo: f64,
+    clip_duration: f64,
+    source: &str,
+) -> Vec<WordTiming> {
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let clip_end = clip_start + clip_duration;
+    let safe_tempo = if tempo.is_finite() && tempo > 1e-6 {
+        tempo
+    } else {
+        1.0
+    };
+    let to_final = |t: f64| -> f64 {
+        (clip_start + (t - trim_offset) / safe_tempo).clamp(clip_start, clip_end)
+    };
+    let moved: Vec<(String, f64, f64)> = raw_words
+        .iter()
+        .map(|(w, s, e)| (w.clone(), to_final(*s), to_final(*e)))
+        .collect();
+    let spans = map_words_to_tokens(tokens, &moved, (clip_start, clip_end));
+    tokens
+        .iter()
+        .zip(spans)
+        .enumerate()
+        .map(|(k, (tok, (s, e)))| WordTiming {
+            token_idx: first_token_idx + k,
+            text: tok.text.clone(),
+            start: s,
+            end: e,
+            source: source.to_string(),
+        })
+        .collect()
+}
