@@ -82,7 +82,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python scripts/check_licenses.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check Python core licences
+        run: python scripts/check_licenses.py
+      - name: Check Rust crate licences
+        run: |
+          cargo metadata --manifest-path rust/Cargo.toml --format-version 1 | python -c "
+          import json, sys
+          allowed = ('MIT', 'Apache-2.0', 'BSD', 'ISC', 'Unicode-3.0', 'Zlib', 'CC0', 'BSL-1.0', 'Unlicense')
+          meta = json.load(sys.stdin)
+          bad = [
+              (p['name'], p['version'], p.get('license'))
+              for p in meta['packages']
+              if p.get('license') and not any(tok in p['license'] for tok in allowed)
+          ]
+          print(f\"Checked {len(meta['packages'])} Rust crates\")
+          if bad:
+              print('Non-permissive Rust crates:', bad)
+              sys.exit(1)
+          "
 
   frontend:
     runs-on: ubuntu-latest
