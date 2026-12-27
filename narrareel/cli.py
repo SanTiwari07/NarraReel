@@ -580,8 +580,8 @@ def serve(
     settings = config.load_settings()
     bind = host or settings.host
     number = port or settings.port
-    token = settings.token
-    if not _is_loopback(bind) and not demo:
+    token = (settings.token or "").strip() or None
+    if not _is_loopback(bind):
         if not token:
             raise NarraReelError(
                 f"Binding to {bind} exposes NarraReel to your network. Set NARRAREEL_TOKEN to a "

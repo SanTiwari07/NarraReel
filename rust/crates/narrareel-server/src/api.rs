@@ -337,3 +337,93 @@ fn guess_static_mime(p: &Path) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+// ------------------------------------------------------------------ Router & Server Entrypoint
+
+pub fn is_loopback_host(host: &str) -> bool {
+    let bare = host.trim().trim_start_matches('[').trim_end_matches(']');
+    matches!(bare, "127.0.0.1" | "localhost" | "::1")
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+}
+
+pub async fn serve(host: &str, port: u16, opts: ServerOptions) -> std::io::Result<()> {
+    serve_with_ready(host, port, opts, None::<fn(std::net::SocketAddr)>).await
+}
+
+pub async fn serve_with_ready<F>(
+    host: &str,
+    port: u16,
+    opts: ServerOptions,
+    on_ready: Option<F>,
+) -> std::io::Result<()>
+where
+    F: FnOnce(std::net::SocketAddr) + Send + 'static,
+{
+    let has_token = opts
+        .token
+        .as_deref()
+        .map(|t| !t.trim().is_empty())
+        .unwrap_or(false);
+    if !is_loopback_host(host) && !has_token {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "Binding to {host} exposes NarraReel to your network. Set NARRAREEL_TOKEN first, or bind to 127.0.0.1."
+            ),
+        ));
+    }
+    let bare = host.trim().trim_start_matches('[').trim_end_matches(']');
+    let addr = if bare.contains(':') {
+        format!("[{bare}]:{port}")
+    } else {
+        format!("{bare}:{port}")
+    };
+    let (app, state) = build_router(opts);
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    let bound = listener.local_addr()?;
+    let display_host = if bare.contains(':') {
+        format!("[{bare}]")
+    } else {
+        bare.to_string()
+    };
+    println!(
+        "NarraReel is running at http://{display_host}:{}  (Ctrl+C to stop)",
+        bound.port()
+    );
+    if let Some(cb) = on_ready {
+        cb(bound);
+    }
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let runner = Arc::clone(&state.runner);
+            let backend = Arc::clone(&state.backend);
+            let _ = tokio::task::spawn_blocking(move || {
+                runner.shutdown();
+                backend.shutdown();
+            })
+            .await;
+        })
+        .await
+}
