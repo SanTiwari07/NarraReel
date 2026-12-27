@@ -8,6 +8,276 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FontSpec {
+    #[serde(default = "default_font_id")]
+    pub id: String,
+    #[serde(default = "default_font_size")]
+    pub size: u32,
+    #[serde(default = "default_true")]
+    pub uppercase: bool,
+    #[serde(default)]
+    pub letter_spacing: f64,
+}
+fn default_font_id() -> String {
+    "montserrat-black".to_string()
+}
+fn default_font_size() -> u32 {
+    88
+}
+fn default_true() -> bool {
+    true
+}
+
+// Note: JSON uses key "box" on colors
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Colors {
+    #[serde(default = "default_white")]
+    pub text: String,
+    #[serde(default = "default_yellow")]
+    pub highlight: String,
+    #[serde(default = "default_black")]
+    pub outline: String,
+    #[serde(default = "default_shadow")]
+    pub shadow: String,
+    #[serde(rename = "box", default)]
+    pub bg_box: Option<String>,
+}
+fn default_white() -> String {
+    "#FFFFFF".to_string()
+}
+fn default_yellow() -> String {
+    "#FFE600".to_string()
+}
+fn default_black() -> String {
+    "#000000".to_string()
+}
+fn default_shadow() -> String {
+    "#000000AA".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Layout {
+    #[serde(default = "default_wpc")]
+    pub words_per_chunk: usize,
+    #[serde(default = "default_max_lines")]
+    pub max_lines: usize,
+    #[serde(default = "default_lower_third")]
+    pub position: String,
+    #[serde(default)]
+    pub offset_y: i32,
+    #[serde(default = "default_center")]
+    pub align_x: String,
+    #[serde(default)]
+    pub offset_x: i32,
+}
+fn default_wpc() -> usize {
+    3
+}
+fn default_max_lines() -> usize {
+    2
+}
+fn default_lower_third() -> String {
+    "lower_middle".to_string()
+}
+fn default_center() -> String {
+    "center".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Highlight {
+    #[serde(default = "default_hl_word")]
+    pub mode: String,
+    #[serde(default = "default_hl_scale")]
+    pub scale: f64,
+    #[serde(rename = "box", default)]
+    pub bg_box: bool,
+    #[serde(default = "default_box_c")]
+    pub box_color: String,
+    #[serde(default = "default_box_pad")]
+    pub box_padding: u32,
+}
+fn default_hl_word() -> String {
+    "word".to_string()
+}
+fn default_hl_scale() -> f64 {
+    1.15
+}
+fn default_box_c() -> String {
+    "#FF3B6B".to_string()
+}
+fn default_box_pad() -> u32 {
+    14
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Animation {
+    #[serde(rename = "in", default = "default_pop")]
+    pub in_anim: String,
+    #[serde(default = "default_anim_ms")]
+    pub duration_ms: u32,
+}
+fn default_pop() -> String {
+    "pop".to_string()
+}
+fn default_anim_ms() -> u32 {
+    120
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Emphasis {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub auto: bool,
+    #[serde(default = "default_emph_c")]
+    pub color: String,
+    #[serde(default = "default_emph_scale")]
+    pub scale: f64,
+}
+fn default_emph_c() -> String {
+    "#00E5FF".to_string()
+}
+fn default_emph_scale() -> f64 {
+    1.25
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptionStyle {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_v1")]
+    pub version: u32,
+    pub font: FontSpec,
+    pub colors: Colors,
+    #[serde(default = "default_outline_w")]
+    pub outline_width: f64,
+    #[serde(default = "default_shadow_off")]
+    pub shadow_offset: f64,
+    #[serde(default)]
+    pub blur: f64,
+    #[serde(default = "default_outline")]
+    pub border_style: String,
+    pub layout: Layout,
+    pub highlight: Highlight,
+    pub animation: Animation,
+    pub emphasis: Emphasis,
+}
+fn default_v1() -> u32 {
+    1
+}
+fn default_outline_w() -> f64 {
+    6.0
+}
+fn default_shadow_off() -> f64 {
+    3.0
+}
+fn default_outline() -> String {
+    "outline".to_string()
+}
+
+impl CaptionStyle {
+    pub fn validate(&self) -> Result<()> {
+        if !(20..=300).contains(&self.font.size) {
+            return Err(NarraReelError::Style("font.size must be between 20 and 300.".into()));
+        }
+        if !(-5.0..=20.0).contains(&self.font.letter_spacing) {
+            return Err(NarraReelError::Style(
+                "font.letter_spacing must be between -5 and 20.".into(),
+            ));
+        }
+        if !(0.0..=30.0).contains(&self.outline_width) {
+            return Err(NarraReelError::Style(
+                "outline_width must be between 0 and 30.".into(),
+            ));
+        }
+        if !(0.0..=20.0).contains(&self.shadow_offset) {
+            return Err(NarraReelError::Style(
+                "shadow_offset must be between 0 and 20.".into(),
+            ));
+        }
+        if !(0.0..=10.0).contains(&self.blur) {
+            return Err(NarraReelError::Style("blur must be between 0 and 10.".into()));
+        }
+        if !matches!(self.border_style.as_str(), "outline" | "box") {
+            return Err(NarraReelError::Style(
+                "border_style must be 'outline' or 'box'.".into(),
+            ));
+        }
+        if !(1..=8).contains(&self.layout.words_per_chunk) {
+            return Err(NarraReelError::Style(
+                "layout.words_per_chunk must be between 1 and 8.".into(),
+            ));
+        }
+        if !(1..=2).contains(&self.layout.max_lines) {
+            return Err(NarraReelError::Style(
+                "layout.max_lines must be 1 or 2.".into(),
+            ));
+        }
+        if !matches!(
+            self.layout.position.as_str(),
+            "top" | "middle" | "lower_middle" | "bottom"
+        ) {
+            return Err(NarraReelError::Style(format!(
+                "Invalid layout.position '{}'.",
+                self.layout.position
+            )));
+        }
+        if !(-1000..=1000).contains(&self.layout.offset_y)
+            || !(-1000..=1000).contains(&self.layout.offset_x)
+        {
+            return Err(NarraReelError::Style(
+                "layout offsets must be between -1000 and 1000.".into(),
+            ));
+        }
+        if !matches!(self.layout.align_x.as_str(), "left" | "center" | "right") {
+            return Err(NarraReelError::Style(
+                "layout.align_x must be 'left', 'center' or 'right'.".into(),
+            ));
+        }
+        if !matches!(self.highlight.mode.as_str(), "word" | "karaoke" | "none") {
+            return Err(NarraReelError::Style(
+                "highlight.mode must be 'word', 'karaoke' or 'none'.".into(),
+            ));
+        }
+        if !(0.5..=2.0).contains(&self.highlight.scale) {
+            return Err(NarraReelError::Style(
+                "highlight.scale must be between 0.5 and 2.0.".into(),
+            ));
+        }
+        if self.highlight.box_padding > 60 {
+            return Err(NarraReelError::Style(
+                "highlight.box_padding must be between 0 and 60.".into(),
+            ));
+        }
+        if !matches!(self.animation.in_anim.as_str(), "none" | "pop" | "fade" | "bounce") {
+            return Err(NarraReelError::Style(
+                "animation.in must be 'none', 'pop', 'fade' or 'bounce'.".into(),
+            ));
+        }
+        if self.animation.duration_ms > 1000 {
+            return Err(NarraReelError::Style(
+                "animation.duration_ms must be between 0 and 1000.".into(),
+            ));
+        }
+        if !(0.5..=2.0).contains(&self.emphasis.scale) {
+            return Err(NarraReelError::Style(
+                "emphasis.scale must be between 0.5 and 2.0.".into(),
+            ));
+        }
+        parse_hex(&self.colors.text)?;
+        parse_hex(&self.colors.highlight)?;
+        parse_hex(&self.colors.outline)?;
+        parse_hex(&self.colors.shadow)?;
+        if let Some(b) = &self.colors.bg_box {
+            parse_hex(b)?;
+        }
+        parse_hex(&self.highlight.box_color)?;
+        parse_hex(&self.emphasis.color)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FontInfo {
     pub id: String,
     pub family: String,
@@ -55,6 +325,92 @@ struct FontManifestItem {
     ass_family: Option<String>,
     #[serde(default)]
     ass_bold: Option<bool>,
+}
+
+pub fn list_styles() -> Result<Vec<CaptionStyle>> {
+    let mut out = Vec::new();
+    let dir = config::presets_dir().join("styles");
+    if dir.is_dir() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension().and_then(|s| s.to_str()) == Some("json")
+                    && p.file_name().and_then(|s| s.to_str()) != Some("schema.json")
+            })
+            .collect();
+        entries.sort();
+        for p in entries {
+            let raw = fs::read_to_string(&p)?;
+            let st: CaptionStyle = serde_json::from_str(&raw)
+                .map_err(|e| NarraReelError::Style(format!("Style preset {} is invalid: {e}", p.display())))?;
+            out.push(st);
+        }
+    }
+    let user_dir = config::user_presets_dir();
+    if user_dir.is_dir() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(&user_dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        entries.sort();
+        for p in entries {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                if let Ok(st) = serde_json::from_str::<CaptionStyle>(&raw) {
+                    out.push(st);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn get_style(id: &str) -> Result<CaptionStyle> {
+    let all = list_styles()?;
+    if let Some(found) = all.iter().find(|s| s.id == id) {
+        return Ok(found.clone());
+    }
+    let names = all.iter().map(|s| s.id.as_str()).collect::<Vec<_>>().join(", ");
+    Err(NarraReelError::Style(format!(
+        "Unknown caption style '{id}'. Available: {names}."
+    )))
+}
+
+fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    if let (Some(b), Some(p)) = (base.as_object_mut(), patch.as_object()) {
+        for (k, v) in p {
+            if let Some(existing) = b.get_mut(k) {
+                if existing.is_object() && v.is_object() {
+                    merge_json(existing, v);
+                    continue;
+                }
+            }
+            b.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+pub fn resolve_style(
+    preset: &str,
+    overrides: Option<&HashMap<String, serde_json::Value>>,
+    font_override: Option<&str>,
+) -> Result<CaptionStyle> {
+    let base = get_style(preset)?;
+    let mut val = serde_json::to_value(&base)?;
+    if let Some(ov) = overrides {
+        if !ov.is_empty() {
+            let patch = serde_json::to_value(ov)?;
+            merge_json(&mut val, &patch);
+        }
+    }
+    if let Some(fid) = font_override.filter(|s| !s.trim().is_empty()) {
+        if let Some(font_obj) = val.get_mut("font").and_then(|f| f.as_object_mut()) {
+            font_obj.insert("id".to_string(), serde_json::Value::String(fid.to_string()));
+        }
+    }
+    let resolved: CaptionStyle = serde_json::from_value(val)
+        .map_err(|e| NarraReelError::Style(format!("Invalid caption settings: {e}")))?;
+    resolved.validate()?;
+    Ok(resolved)
 }
 
 fn slugify(raw: &str) -> String {
@@ -259,4 +615,47 @@ pub fn copy_fonts_for_job(fonts: &[&FontInfo], dest_dir: &std::path::Path) -> Re
         }
     }
     Ok(())
+}
+
+fn builtin_style_ids() -> BTreeSet<String> {
+    let dir = config::presets_dir().join("styles");
+    let mut ids = BTreeSet::new();
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("json")
+                && p.file_name().and_then(|s| s.to_str()) != Some("schema.json")
+            {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    if let Ok(st) = serde_json::from_str::<CaptionStyle>(&raw) {
+                        ids.insert(st.id);
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+pub fn save_user_style(style: &CaptionStyle) -> Result<PathBuf> {
+    style.validate()?;
+    let dir = config::user_presets_dir();
+    fs::create_dir_all(&dir)?;
+    let source = if style.name.trim().is_empty() {
+        style.id.as_str()
+    } else {
+        style.name.as_str()
+    };
+    let mut id = slugify(source);
+    if id.is_empty() {
+        id = "custom-style".to_string();
+    }
+    if builtin_style_ids().contains(&id) {
+        id = format!("my-{id}");
+    }
+    let mut to_save = style.clone();
+    to_save.id = id.clone();
+    let path = dir.join(format!("{id}.json"));
+    fs::write(&path, serde_json::to_string_pretty(&to_save)?)?;
+    Ok(path)
 }
