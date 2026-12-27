@@ -147,6 +147,43 @@ fn token_weights(tokens: &[Token]) -> Vec<f64> {
         .collect()
 }
 
+fn fill_gaps(times: &[Option<(f64, f64)>], tokens: &[Token], span: (f64, f64)) -> Vec<(f64, f64)> {
+    let weights = token_weights(tokens);
+    let mut out = vec![(0.0, 0.0); times.len()];
+    let mut i = 0usize;
+    let mut prev_end = span.0;
+    while i < times.len() {
+        if let Some((s, e)) = times[i] {
+            out[i] = (s, e);
+            prev_end = e;
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < times.len() && times[j].is_none() {
+            j += 1;
+        }
+        let mut next_start = if j < times.len() {
+            times[j].unwrap().0
+        } else {
+            span.1
+        };
+        if next_start < prev_end {
+            next_start = prev_end;
+        }
+        let total: f64 = weights[i..j].iter().sum::<f64>().max(1.0);
+        let mut cursor = prev_end;
+        for k in i..j {
+            let share = (next_start - prev_end) * weights[k] / total;
+            out[k] = (cursor, cursor + share);
+            cursor += share;
+        }
+        prev_end = next_start;
+        i = j;
+    }
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpTag {
     Equal,
@@ -321,6 +358,72 @@ pub fn native_timings(
             start: s,
             end: e,
             source: source.to_string(),
+        })
+        .collect()
+}
+
+pub fn enforce_quality(
+    words: &[WordTiming],
+    limits: Option<&[(f64, f64)]>,
+    min_duration: f64,
+) -> Vec<WordTiming> {
+    let n = words.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let effective_limits = limits.filter(|l| !l.is_empty());
+    let mut starts: Vec<f64> = words.iter().map(|w| w.start).collect();
+    let mut ends: Vec<f64> = words.iter().map(|w| w.end).collect();
+    let lo: Vec<f64> = (0..n)
+        .map(|i| {
+            effective_limits
+                .and_then(|l| l.get(i))
+                .map(|x| x.0)
+                .unwrap_or(f64::NEG_INFINITY)
+        })
+        .collect();
+    let hi: Vec<f64> = (0..n)
+        .map(|i| {
+            effective_limits
+                .and_then(|l| l.get(i))
+                .map(|x| x.1)
+                .unwrap_or(f64::INFINITY)
+        })
+        .collect();
+
+    let mut prev_end = f64::NEG_INFINITY;
+    for i in 0..n {
+        starts[i] = starts[i].max(prev_end).max(lo[i]);
+        ends[i] = ends[i].max(starts[i] + min_duration);
+        prev_end = ends[i];
+    }
+
+    let mut next_start = f64::INFINITY;
+    for i in (0..n).rev() {
+        ends[i] = ends[i].min(next_start).min(hi[i]);
+        starts[i] = starts[i].min(ends[i] - min_duration);
+        if lo[i].is_finite() {
+            starts[i] = starts[i].max(lo[i]);
+        }
+        starts[i] = starts[i].max(0.0);
+        next_start = starts[i];
+    }
+
+    for i in 1..n {
+        if starts[i] < ends[i - 1] {
+            ends[i - 1] = starts[i];
+        }
+    }
+
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| WordTiming {
+            token_idx: w.token_idx,
+            text: w.text.clone(),
+            start: starts[i],
+            end: ends[i].max(starts[i]),
+            source: w.source.clone(),
         })
         .collect()
 }
