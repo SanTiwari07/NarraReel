@@ -31,7 +31,7 @@ from .. import __version__, config, model_store
 from .. import voices as voices_mod
 from ..audio import ffmpeg as ff
 from ..captions import fonts as fonts_mod
-from ..captions.formats import FormatError, list_formats
+from ..captions.formats import FormatError, get_format, list_formats
 from ..captions.styles import (
     StyleError,
     get_style,
@@ -502,6 +502,7 @@ def create_app(
 
     @app.post("/api/preview/frame", tags=["preview"])
     def preview_frame_route(req: S.FramePreviewRequest) -> Response:
+        check_emotion_ref(req.project.voice.emotion_ref)
         _check_background(req.project)
         png = preview_frame(req.project, at=req.at, word_index=req.word_index)
         return Response(png, media_type="image/png")
@@ -604,13 +605,18 @@ def create_app(
 
     # ------------------------------------------------------------- project
 
+    def check_project_settings(project: ProjectConfig) -> None:
+        check_emotion_ref(project.voice.emotion_ref)
+        get_format(project.format)
+        resolve_style(project.captions.preset, project.captions.overrides, project.captions.font)
+
     @app.post("/api/project/validate", response_model=ProjectConfig, tags=["project"])
     def validate_project(req: S.ValidateProjectRequest) -> ProjectConfig:
         try:
             project = ProjectConfig.model_validate(req.project)
         except ValueError as exc:
             raise ScriptError(f"This is not a valid NarraReel project: {exc}") from exc
-        resolve_style(project.captions.preset, project.captions.overrides, project.captions.font)
+        check_project_settings(project)
         return project
 
     # ---------------------------------------------------------------- jobs
@@ -618,11 +624,9 @@ def create_app(
     @app.post("/api/jobs", response_model=S.JobCreated, tags=["jobs"])
     def create_job(req: S.JobRequest) -> S.JobCreated:
         check_voice_engine(req.project.voice.engine)
-        check_emotion_ref(req.project.voice.emotion_ref)
+        check_project_settings(req.project)
         _check_demo_length(req.project.script)
         _check_background(req.project)
-        resolve_style(req.project.captions.preset, req.project.captions.overrides,
-                      req.project.captions.font)  # fail fast on bad style/font ids
         return S.JobCreated(job_id=runner.submit_video(req.project).id)
 
     @app.get("/api/jobs", tags=["jobs"])
@@ -673,7 +677,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/rerender", response_model=S.JobCreated, tags=["jobs"])
     def rerender(job_id: str, req: S.JobRequest) -> S.JobCreated:
         check_voice_engine(req.project.voice.engine)
-        check_emotion_ref(req.project.voice.emotion_ref)
+        check_project_settings(req.project)
         _check_demo_length(req.project.script)
         _check_background(req.project)
         return S.JobCreated(job_id=runner.submit_video(req.project, reuse_from=job_id).id)
