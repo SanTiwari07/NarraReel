@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { api, fontPreviewUrl } from '../api/client'
 import type { FormatInfo, StylePreset } from '../api/types'
 import { Banner, Button, ColorField, Field, Segmented, Slider, Switch } from '../components/ui'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { usePreviewUrl } from '../hooks/useAsync'
 import { LOW_CONTRAST, contrastRatio } from '../lib/color'
 import { SCRIPT_GUIDES } from '../lib/scripts'
@@ -238,21 +238,61 @@ function PlacementPad({
   wide: boolean
   onPick: (position: StylePreset['layout']['position'], align: StylePreset['layout']['align_x']) => void
 }) {
+  const cellRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const checkedRow = Math.max(0, PLACE_ROWS.findIndex((r) => r.id === position))
+  const checkedCol = Math.max(0, PLACE_COLS.findIndex((c) => c.id === align))
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, rowIdx: number, colIdx: number) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    let dRow = 0
+    let dCol = 0
+    switch (e.key) {
+      case 'ArrowUp':
+        dRow = -1
+        break
+      case 'ArrowDown':
+        dRow = 1
+        break
+      case 'ArrowLeft':
+        dCol = -1
+        break
+      case 'ArrowRight':
+        dCol = 1
+        break
+      default:
+        return
+    }
+    e.preventDefault()
+    const nextRow = Math.max(0, Math.min(PLACE_ROWS.length - 1, rowIdx + dRow))
+    const nextCol = Math.max(0, Math.min(PLACE_COLS.length - 1, colIdx + dCol))
+    const nextIndex = nextRow * PLACE_COLS.length + nextCol
+    if (nextRow !== checkedRow || nextCol !== checkedCol) {
+      onPick(PLACE_ROWS[nextRow].id, PLACE_COLS[nextCol].id)
+    }
+    cellRefs.current[nextIndex]?.focus({ preventScroll: true })
+  }
+
   return (
     <div className={`placement ${wide ? 'placement--wide' : ''}`} role="radiogroup" aria-label="Caption placement">
-      {PLACE_ROWS.map((row) =>
-        PLACE_COLS.map((col) => {
-          const on = row.id === position && col.id === align
+      {PLACE_ROWS.map((row, rowIdx) =>
+        PLACE_COLS.map((col, colIdx) => {
+          const index = rowIdx * PLACE_COLS.length + colIdx
+          const on = rowIdx === checkedRow && colIdx === checkedCol
           return (
             <button
               key={`${row.id}-${col.id}`}
+              ref={(el) => {
+                cellRefs.current[index] = el
+              }}
               type="button"
               role="radio"
               aria-checked={on}
               aria-label={`${row.label}, ${col.label}`}
+              tabIndex={on ? 0 : -1}
               className="placement__cell"
               style={wide ? { aspectRatio: '16 / 9' } : undefined}
               onClick={() => onPick(row.id, col.id)}
+              onKeyDown={(e) => handleKeyDown(e, rowIdx, colIdx)}
             />
           )
         }),

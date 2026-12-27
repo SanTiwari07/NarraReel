@@ -1966,6 +1966,11 @@ textarea {
 .placement__cell[aria-checked='true']::after {
   background: var(--color-on-primary);
 }
+.placement__cell:focus-visible {
+  z-index: 1;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
 .placement-row {
   display: flex;
   flex-wrap: wrap;
