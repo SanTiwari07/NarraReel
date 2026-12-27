@@ -604,6 +604,95 @@ pub fn assemble(
     Ok((out, spans))
 }
 
+pub fn energy_filter(energy: f64) -> String {
+    let e = energy.clamp(0.0, 1.0);
+    let ratio = 1.5 + 2.5 * e;
+    let threshold_db = -16.0 - 6.0 * e;
+    let eq_gain = -1.0 + 4.0 * e;
+    format!(
+        "highpass=f=80,acompressor=threshold={threshold_db:.1}dB:ratio={ratio:.2}:attack=5:release=60,equalizer=f=4000:t=q:w=1.2:g={eq_gain:.2}"
+    )
+}
+
+pub fn apply_energy(samples: &[f32], energy: f64, sr: u32) -> Result<Vec<f32>> {
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
+    pipe_filter(samples, sr, &energy_filter(energy), None)
+}
+
+pub fn apply_mood_eq(samples: &[f32], mood: Option<&str>, sr: u32) -> Result<Vec<f32>> {
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(af) = director::mood_eq_filter(mood) else {
+        return Ok(samples.to_vec());
+    };
+    pipe_filter(samples, sr, af, None)
+}
+
+pub fn apply_mood_gain(samples: &[f32], gain_db: f64) -> Vec<f32> {
+    if samples.is_empty() || gain_db.abs() < 0.05 {
+        return samples.to_vec();
+    }
+    let clamped = gain_db.clamp(-4.5, 3.0);
+    let factor = 10.0_f64.powf(clamped / 20.0) as f32;
+    samples.iter().map(|&s| s * factor).collect()
+}
+
+pub fn apply_word_emphasis(
+    samples: &[f32],
+    words: &[WordTiming],
+    tokens: &[Token],
+    sr: u32,
+    boost_db: f64,
+) -> Vec<f32> {
+    if samples.is_empty() || words.is_empty() || tokens.is_empty() || boost_db <= 0.0 {
+        return samples.to_vec();
+    }
+    let emph_spans: Vec<(f64, f64)> = words
+        .iter()
+        .filter(|w| {
+            w.end > w.start
+                && tokens
+                    .get(w.token_idx)
+                    .map(|t| t.emphasis)
+                    .unwrap_or(false)
+        })
+        .map(|w| (w.start, w.end))
+        .collect();
+    if emph_spans.is_empty() {
+        return samples.to_vec();
+    }
+
+    let mut gain = vec![1.0_f32; samples.len()];
+    let extra = (10.0_f64.powf(boost_db.min(3.0) / 20.0) - 1.0) as f32;
+    let pad = (sr as f64 * 0.025) as usize;
+
+    for (start_s, end_s) in emph_spans {
+        let lo = ((start_s * sr as f64).round() as usize).saturating_sub(pad);
+        let hi = (((end_s * sr as f64).round() as usize) + pad).min(samples.len());
+        let n = hi.saturating_sub(lo);
+        if n < 8 {
+            continue;
+        }
+        let denom = (n - 1) as f64;
+        for (k, g) in gain[lo..hi].iter_mut().enumerate() {
+            let s = (PI * k as f64 / denom).sin() as f32;
+            let val = 1.0 + extra * s * s;
+            if val > *g {
+                *g = val;
+            }
+        }
+    }
+
+    samples
+        .iter()
+        .zip(gain.iter())
+        .map(|(&s, &g)| s * g)
+        .collect()
+}
+
 // ------------------------------------------------------------------ WAV & MP3
 
 pub fn write_wav(path: &Path, samples: &[f32], sr: u32) -> Result<()> {
