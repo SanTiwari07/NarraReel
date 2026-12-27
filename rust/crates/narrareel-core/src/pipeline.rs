@@ -867,6 +867,96 @@ pub fn preview_audio(
     }
 }
 
+// ------------------------------------------------------------------ make video & preview frame
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MakeResult {
+    pub folder: PathBuf,
+    pub video: Option<PathBuf>,
+    pub audio_wav: PathBuf,
+    pub audio_mp3: PathBuf,
+    pub captions_srt: PathBuf,
+    pub captions_ass: Option<PathBuf>,
+    pub words_json: PathBuf,
+    pub project_file: PathBuf,
+    pub duration: f64,
+    pub target_seconds: Option<f64>,
+    pub target_met: Option<bool>,
+    pub note: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+pub fn export_name(script: &str, fmt: &str, ext: &str) -> String {
+    let mut words = Vec::new();
+    for raw in script.to_lowercase().split_whitespace() {
+        let word: String = raw
+            .chars()
+            .filter(|&c| c.is_alphanumeric() || is_combining_mark(c))
+            .collect();
+        if !word.is_empty() {
+            words.push(word);
+        }
+        if words.len() == 3 {
+            break;
+        }
+    }
+    let slug = if words.is_empty() {
+        "video".to_string()
+    } else {
+        words.join("-")
+    };
+    format!("narrareel_{slug}_{fmt}.{ext}")
+}
+
+fn prepare_background(project: &ProjectConfig, ws: &Workspace) -> Result<Option<String>> {
+    let bg = &project.background;
+    if bg.kind != "image" && bg.kind != "video" {
+        return Ok(None);
+    }
+    let Some(ref path_str) = bg.path else {
+        return Err(NarraReelError::Script(format!(
+            "Choose a {} file for the background.",
+            bg.kind
+        )));
+    };
+    let src = config::expand_tilde(path_str);
+    if !src.is_file() {
+        return Err(NarraReelError::Script(format!(
+            "Background file not found: {}",
+            src.display()
+        )));
+    }
+    let ext = src
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| format!(".{}", s.to_ascii_lowercase()))
+        .unwrap_or_default();
+    let allowed: &[&str] = if bg.kind == "image" {
+        &[".png", ".jpg", ".jpeg", ".webp", ".bmp"]
+    } else {
+        &[".mp4", ".mov", ".webm", ".mkv", ".m4v"]
+    };
+    if !allowed.contains(&ext.as_str()) {
+        return Err(NarraReelError::Script(format!(
+            "A {} background must be one of: {}.",
+            bg.kind,
+            allowed.join(", ")
+        )));
+    }
+    let name = format!("bg{ext}");
+    let dst = ws.file(&name);
+    // Avoid truncating the user's background file to 0 bytes when src and dst are the same file.
+    if dst.exists() {
+        if let (Ok(cs), Ok(cd)) = (src.canonicalize(), dst.canonicalize()) {
+            if cs == cd {
+                return Ok(Some(name));
+            }
+        }
+    }
+    fs::copy(&src, &dst)?;
+    Ok(Some(name))
+}
+
 fn narration_key(project: &ProjectConfig, meta: &VoiceMeta, loudness: f64) -> String {
     let payload = serde_json::json!([
         project.script,
@@ -879,6 +969,195 @@ fn narration_key(project: &ProjectConfig, meta: &VoiceMeta, loudness: f64) -> St
     let mut h = Sha256::new();
     h.update(payload.to_string().as_bytes());
     format!("{:x}", h.finalize())
+}
+
+pub fn make_video(
+    project: &ProjectConfig,
+    ws: &Workspace,
+    backend: &SpeechBackend,
+    progress: Option<&(dyn Fn(ProgressEvent) + Sync)>,
+    cancel: Option<&Arc<AtomicBool>>,
+    reuse_audio: bool,
+) -> Result<MakeResult> {
+    let mut proj = project.clone();
+    proj.normalize_and_validate()?;
+    let analysis = analyze_script(&proj.script);
+    if analysis.word_count == 0 {
+        return Err(NarraReelError::Script(
+            "Your script is empty. Paste or type some text first.".into(),
+        ));
+    }
+    let fmt = captions::get_format(&proj.format)?;
+    if fmt.is_video() && !audio::has_libass() {
+        return Err(NarraReelError::DependencyMissing(
+            "libass".to_string(),
+            "This ffmpeg build cannot draw captions (no libass). Run `narrareel doctor` for help."
+                .to_string(),
+        ));
+    }
+    let style = captions::resolve_style(
+        &proj.captions.preset,
+        Some(&proj.captions.overrides),
+        proj.captions.font.as_deref(),
+    )?;
+
+    let loudness = proj
+        .export
+        .loudness_lufs
+        .unwrap_or_else(|| config::load_settings().loudness_lufs);
+    let meta = backend.voice_meta(&proj.voice)?;
+    let nkey = narration_key(&proj, &meta, loudness);
+
+    let stored: serde_json::Value = if reuse_audio && ws.file("project.json").is_file() {
+        ws.read_json("project.json").unwrap_or(serde_json::Value::Null)
+    } else {
+        serde_json::Value::Null
+    };
+
+    let (words, duration_s, target_met, note) = if reuse_audio
+        && ws.file("voice.wav").is_file()
+        && ws.file("voice.mp3").is_file()
+        && ws.file("words.json").is_file()
+        && stored.get("narration_key").and_then(|v| v.as_str()) == Some(nkey.as_str())
+    {
+        emit(progress, "voice", 0.65, "Reusing narration");
+        let w: Vec<WordTiming> = ws.read_json("words.json")?;
+        let (samples, sr) = audio::read_wav(&ws.file("voice.wav"))?;
+        let dur_s = samples.len() as f64 / sr.max(1) as f64;
+        let met = stored.get("target_met").and_then(|v| v.as_bool());
+        let nt = stored
+            .get("note")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        (w, dur_s, met, nt)
+    } else {
+        let mut voice = proj.voice.clone();
+        if let Some(sp) = proj.duration.speed {
+            voice.speed = sp;
+        }
+        let opts = SpeakOptions {
+            target_seconds: proj.duration.target_seconds,
+            pause_scale: proj.duration.pause_scale,
+            plan_option: if proj.duration.option.as_deref() == Some("speed_only") {
+                "speed_only".to_string()
+            } else {
+                "adjust_delivery".to_string()
+            },
+            loudness: Some(loudness),
+            ..SpeakOptions::default()
+        };
+        let sub_cb = |ev: ProgressEvent| {
+            if ev.stage == "done" {
+                return;
+            }
+            if let Some(cb) = progress {
+                cb(ProgressEvent {
+                    fraction: 0.65 * ev.fraction,
+                    ..ev
+                });
+            }
+        };
+        let speak_res = speak_analysis(
+            &analysis,
+            &voice,
+            ws,
+            &opts,
+            backend,
+            progress.map(|_| &sub_cb as &(dyn Fn(ProgressEvent) + Sync)),
+            cancel,
+        )?;
+        if let Ok(mut ws_proj) = ws.read_json::<serde_json::Value>("project.json") {
+            if let Some(obj) = ws_proj.as_object_mut() {
+                obj.insert(
+                    "narration_key".to_string(),
+                    serde_json::Value::String(nkey.clone()),
+                );
+                let _ = ws.write_json("project.json", &ws_proj);
+            }
+        }
+        (
+            speak_res.words,
+            speak_res.duration,
+            speak_res.target_met,
+            speak_res.note,
+        )
+    };
+
+    emit(progress, "captions", 0.67, "Building captions");
+    let mut warnings = Vec::new();
+    let srt_path = ws.file("captions.srt");
+    fs::write(&srt_path, build_srt(&analysis, &words))?;
+
+    let mut ass_path = None;
+    let mut video_path = None;
+
+    if fmt.is_video() {
+        let caps = build_captions(
+            &words,
+            &analysis,
+            &style,
+            &fmt,
+            proj.captions.keep_emoji,
+        )?;
+        warnings.extend(caps.warnings);
+        let ass_file = ws.file("captions.ass");
+        fs::write(&ass_file, &caps.ass)?;
+        captions::copy_fonts_for_job(&[&caps.font], &ws.path.join("fonts"))?;
+        let bg_file = prepare_background(&proj, ws)?;
+        let spec = RenderSpec {
+            width: fmt.width.unwrap_or(1080),
+            height: fmt.height.unwrap_or(1920),
+            fps: proj.export.fps.unwrap_or(fmt.fps),
+            duration: duration_s,
+            background: proj.background.kind.clone(),
+            color: proj.background.color.clone(),
+            background_file: bg_file,
+            blur: proj.background.blur,
+            darken: proj.background.darken,
+            container: proj.export.video.clone(),
+            quality: proj.export.quality.clone(),
+            ass: "captions.ass".to_string(),
+            fonts_dir: "fonts".to_string(),
+            audio: Some("voice.wav".to_string()),
+        };
+        let out_name = format!("output.{}", proj.export.video);
+        let render_cb = |frac: f64| {
+            emit(
+                progress,
+                "render",
+                0.70 + 0.30 * frac,
+                &format!("Rendering video ({}%)", (frac * 100.0) as u32),
+            );
+        };
+        let rendered = render(
+            &ws.path,
+            &spec,
+            &out_name,
+            progress.map(|_| &render_cb as &(dyn Fn(f64) + Sync)),
+            cancel,
+        )?;
+        ass_path = Some(ass_file);
+        video_path = Some(rendered);
+    }
+
+    let project_file = ws.write_json("project.narrareel.json", &proj)?;
+    emit(progress, "done", 1.0, "Done");
+
+    Ok(MakeResult {
+        folder: ws.path.clone(),
+        video: video_path,
+        audio_wav: ws.file("voice.wav"),
+        audio_mp3: ws.file("voice.mp3"),
+        captions_srt: srt_path,
+        captions_ass: ass_path,
+        words_json: ws.file("words.json"),
+        project_file,
+        duration: duration_s,
+        target_seconds: proj.duration.target_seconds,
+        target_met,
+        note,
+        warnings,
+    })
 }
 
 pub fn preview_frame(
