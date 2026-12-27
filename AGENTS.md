@@ -1,5 +1,10 @@
 # AGENTS.md — Repository Guide for Coding & Automation Agents
 
+**Installing for a user?** Follow [the two-question setup](docs/assistant-setup.md).
+Run the read-only hardware check on the user's computer first. Ask their goal, recommend
+one voice option, then ask for a destination. Skip answers already given. Use the setup
+helper from main, verify the result and leave existing installations and profiles intact.
+
 NarraReel **2.2.0** uses a **hybrid Rust + Python ML sidecar + React/TypeScript** architecture. Read this guide before modifying code, running commands, or invoking NarraReel tools.
 
 ---

@@ -1,6 +1,10 @@
 # Troubleshooting NarraReel
 
-Run these commands from the [NarraReel checkout](../README.md#quick-start). If you built the native Rust
+For a guided install, first run `python scripts/setup_narrareel.py verify` in the install folder.
+Its Python environment is in `.narrareel/venv` and its data is in `.narrareel/data`.
+Retry the [guided setup](assistant-setup.md) in that folder without `--folder` if interrupted.
+
+Run these commands from the [NarraReel checkout](guide.md#quick-start). If you built the native Rust
 binary, use `./rust/target/release/narrareel` (Windows: `.\rust\target\release\narrareel.exe`). Otherwise,
 with your Python virtual environment active, use `python -m narrareel` (Windows launcher: `.\venv\Scripts\python.exe -m narrareel`).
 
@@ -166,6 +170,6 @@ python -m narrareel voices --engine ollama
 ```
 
 If Ollama reports that the MLX runtime is unavailable, use [Kokoro](#edge-voices-fail-offline)
-or [configure another speech server](../README.md#local-speech-with-ollama). In the voice picker,
+or [configure another speech server](guide.md#local-speech-with-ollama). In the voice picker,
 expand **Connect an Ollama speech server** and select **Check again** after starting the server
 or installing a model. Restart NarraReel if you changed its environment variables.
