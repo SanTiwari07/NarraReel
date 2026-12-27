@@ -262,6 +262,119 @@ def main() -> None:
                 send_error(exc)
             continue
 
+        if op == "font_preview":
+            try:
+                from narrareel.captions import fonts as fonts_mod
+
+                font_id = str(req["font_id"])
+                text = str(req.get("text", "THIS IS YOUR CAPTION"))
+                png = fonts_mod.preview_png(fonts_mod.get_font(font_id), text)
+                send({"ok": True}, png)
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "clone_check":
+            try:
+                report = voices_mod.check_recording(raw_payload)
+                send({"ok": True, "data": report.model_dump()})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "clone_create":
+            try:
+                name = str(req["name"])
+                consent = bool(req.get("consent", False))
+                language = str(req.get("language", "en"))
+                profile, report = voices_mod.create_profile(raw_payload, name, consent, language)
+                send(
+                    {
+                        "ok": True,
+                        "data": {"profile": profile.model_dump(), "quality": report.model_dump()},
+                    }
+                )
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "personal_models":
+            try:
+                from narrareel.engines import chatterbox, qwen
+
+                voice_id = str(req["voice_id"])
+                profile = voices_mod.get_profile(voice_id)
+                if not profile.consent.accepted:
+                    send(
+                        {
+                            "ok": False,
+                            "error": "This profile is missing consent.",
+                            "error_type": "Forbidden",
+                        }
+                    )
+                    continue
+                legacy = registry.get_engine("chatterbox").status().available
+                engine = registry.get_engine("qwen")
+                status = engine.status()
+                english = profile.language.lower().split("-")[0] == "en"
+                ready = english and status.available and not status.needs_download
+                pick, reason = qwen.recommendation(
+                    profile.language,
+                    ready,
+                    legacy,
+                    loaded=isinstance(engine, qwen.QwenEngine) and engine.loaded,
+                )
+                send(
+                    {
+                        "ok": True,
+                        "data": {
+                            "hardware": qwen.resources(),
+                            "recommended": pick,
+                            "reason": reason,
+                            "chatterbox": legacy,
+                            "chatterbox_turbo": legacy and english,
+                            "chatterbox_turbo_cached": chatterbox.turbo_cached(),
+                            "qwen": ready,
+                            "setup": status.reason if english else None,
+                            "transcript": qwen.conditioning(voice_id) if english else None,
+                        },
+                    }
+                )
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "save_transcript":
+            try:
+                from narrareel.engines.qwen import save_transcript
+
+                voice_id = str(req["voice_id"])
+                digest = str(req["digest"])
+                text = str(req["text"])
+                with personal.lock:
+                    save_transcript(voice_id, digest, text)
+                send({"ok": True, "data": {"saved": True}})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "export_voice":
+            try:
+                voice_id = str(req["voice_id"])
+                data = voices_mod.export_profile(voice_id)
+                send({"ok": True}, data)
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "import_voice":
+            try:
+                profile = voices_mod.import_profile(raw_payload)
+                send({"ok": True, "data": profile.model_dump()})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
         send({"ok": False, "error": f"Unknown op: {op!r}", "error_type": "ScriptError"})
 
 
