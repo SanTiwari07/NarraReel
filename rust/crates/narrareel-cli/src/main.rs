@@ -310,6 +310,19 @@ enum Commands {
         json: bool,
     },
 
+    /// Delete old job folders and stale cached sentences.
+    Clean {
+        /// Always keep this many newest jobs
+        #[arg(long)]
+        keep: Option<usize>,
+        /// Only delete jobs older than this many days
+        #[arg(long, default_value_t = 7.0)]
+        days: f64,
+        /// Preview cleanup without changing files
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+
 }
 
 fn read_script(path: &str) -> Result<String> {
@@ -1463,6 +1476,47 @@ fn run(cli: Cli) -> Result<i32> {
             Ok(0)
         }
 
+        Commands::Clean {
+            keep,
+            days,
+            dry_run,
+        } => {
+            if !days.is_finite() || days < 0.0 {
+                return Err(NarraReelError::Script(
+                    "--days must be a non-negative finite number.".into(),
+                ));
+            }
+            let removed = pipeline::clean_jobs(keep, days, None, dry_run);
+            let cache_removed = SentenceCache::new(None, !dry_run).clean(30.0, dry_run);
+            if dry_run {
+                for job in &removed {
+                    if let Some(name) = job.file_name().and_then(|s| s.to_str()) {
+                        println!("Would remove job {name}");
+                    }
+                }
+                let job_label = if removed.len() == 1 {
+                    "job folder"
+                } else {
+                    "job folders"
+                };
+                let cache_label = if cache_removed == 1 {
+                    "cached sentence"
+                } else {
+                    "cached sentences"
+                };
+                println!(
+                    "Would remove {} old {job_label} and {cache_removed} {cache_label}. Nothing was removed.",
+                    removed.len()
+                );
+            } else {
+                println!(
+                    "Removed {} old job folders and {cache_removed} cached sentences.",
+                    removed.len()
+                );
+            }
+            Ok(0)
+        }
+
     }
 }
 
@@ -1474,5 +1528,29 @@ fn main() -> ExitCode {
             eprintln!("Error: {err}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_overrides_and_percent_encode() {
+        let ov = parse_overrides(&[
+            "colors.highlight=#FF0000".into(),
+            "font.size=96".into(),
+        ])
+        .unwrap();
+        assert_eq!(ov["colors"]["highlight"], json!("#FF0000"));
+        assert_eq!(ov["font"]["size"], json!(96));
+
+        // Empty segment rejected
+        assert!(parse_overrides(&["colors..highlight=#FF0000".into()]).is_err());
+        // Conflicting scalar/object path rejected
+        assert!(parse_overrides(&["colors=#FF0000".into(), "colors.highlight=#00FF00".into()]).is_err());
+
+        // URL query token encoding escapes metacharacters
+        assert_eq!(percent_encode_query("a+b#1&c=2"), "a%2Bb%231%26c%3D2");
     }
 }
