@@ -433,6 +433,106 @@ pub fn trim_silence(
     (samples[start..end].to_vec(), start as f64 / sr as f64)
 }
 
+/// Deterministic SplitMix64 PRNG for zero-dependency Gaussian room tone synthesis.
+struct Rng(u64);
+
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        let u = (self.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+        u.max(1e-12)
+    }
+
+    fn next_gaussian(&mut self) -> f64 {
+        let u1 = self.next_f64();
+        let u2 = self.next_f64();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+    }
+}
+
+pub fn make_room_tone(n_samples: usize, sr: u32, level_db: f64, seed: u64) -> Vec<f32> {
+    if n_samples == 0 {
+        return Vec::new();
+    }
+    let mut rng = Rng(seed);
+    let mut white = Vec::with_capacity(n_samples);
+    for _ in 0..n_samples {
+        white.push(rng.next_gaussian() as f32);
+    }
+    // O(N) centered sliding-window moving-average low-pass matching np.convolve(..., mode="same").
+    let k = ((sr as f64 / 2000.0).round() as usize).max(4);
+    let half = k / 2;
+    let inv_k = 1.0 / k as f64;
+    let mut prefix = Vec::with_capacity(n_samples + 1);
+    prefix.push(0.0_f64);
+    for &x in &white {
+        prefix.push(prefix.last().unwrap() + x as f64);
+    }
+    let mut warm = Vec::with_capacity(n_samples);
+    let mut sum_sq = 0.0_f64;
+    for i in 0..n_samples {
+        let lo = i.saturating_sub(half);
+        let hi = (i + k - half).min(n_samples);
+        let v = (prefix[hi] - prefix[lo]) * inv_k;
+        sum_sq += v * v;
+        warm.push(v as f32);
+    }
+    let rms = (sum_sq / n_samples as f64).sqrt() + 1e-9;
+    let scale = (10.0_f64.powf(level_db / 20.0) / rms) as f32;
+    for s in &mut warm {
+        *s *= scale;
+    }
+    warm
+}
+
+pub fn estimate_ambient_floor_db(clips: &[&[f32]], sr: u32) -> f64 {
+    let frame = ((sr as f64 * 0.02) as usize).max(1);
+    let mut quiet_levels = Vec::new();
+    for clip in clips {
+        let n = clip.len() / frame;
+        if n < 3 {
+            continue;
+        }
+        let mut nz = Vec::with_capacity(n);
+        for f in 0..n {
+            let slice = &clip[f * frame..(f + 1) * frame];
+            let rms = (slice.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>()
+                / frame as f64)
+                .sqrt();
+            if rms > 1e-6 {
+                nz.push(rms);
+            }
+        }
+        if nz.len() >= 3 {
+            nz.sort_by(|a, b| a.total_cmp(b));
+            let pos = 0.05 * (nz.len() - 1) as f64;
+            let lo = pos.floor() as usize;
+            let hi = pos.ceil() as usize;
+            let frac = pos - lo as f64;
+            let q = nz[lo] * (1.0 - frac) + nz[hi] * frac;
+            quiet_levels.push(20.0 * q.log10());
+        }
+    }
+    if quiet_levels.is_empty() {
+        return -56.0;
+    }
+    quiet_levels.sort_by(|a, b| a.total_cmp(b));
+    let mid = quiet_levels.len() / 2;
+    let med = if quiet_levels.len() % 2 == 1 {
+        quiet_levels[mid]
+    } else {
+        0.5 * (quiet_levels[mid - 1] + quiet_levels[mid])
+    };
+    (med - 4.0).clamp(-62.0, -52.0)
+}
+
 // ------------------------------------------------------------------ WAV & MP3
 
 pub fn write_wav(path: &Path, samples: &[f32], sr: u32) -> Result<()> {
