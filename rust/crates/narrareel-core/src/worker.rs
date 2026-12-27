@@ -110,6 +110,52 @@ pub struct MlWorker {
 }
 
 impl MlWorker {
+    pub fn spawn() -> Result<Self> {
+        let python = config::find_python().ok_or_else(|| {
+            NarraReelError::DependencyMissing(
+                "Python ML runtime".to_string(),
+                "Set NARRAREEL_PYTHON or create ./venv with NarraReel ML dependencies.".to_string(),
+            )
+        })?;
+        let root = config::repo_root();
+        let mut cmd = Command::new(&python);
+        cmd.args(["-B", "-u", "-m", "narrareel.engines.ml_worker"])
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONPATH", &root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        apply_no_window(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| {
+            NarraReelError::EngineUnavailable(format!(
+                "Could not start ML worker ({}): {e}",
+                python.display()
+            ))
+        })?;
+        let stdin = BufWriter::new(child.stdin.take().ok_or_else(|| {
+            NarraReelError::EngineUnavailable("ML worker stdin unavailable.".into())
+        })?);
+        let stdout = BufReader::new(child.stdout.take().ok_or_else(|| {
+            NarraReelError::EngineUnavailable("ML worker stdout unavailable.".into())
+        })?);
+        let mut worker = Self {
+            child,
+            stdin: Some(stdin),
+            stdout,
+            align_available: false,
+        };
+        let (header, _) = worker
+            .roundtrip(&json!({"op": "ping"}), None, None)
+            .map_err(|e| match e {
+                RoundtripErr::App(err) | RoundtripErr::Transport(err) => err,
+            })?;
+        worker.align_available = header
+            .get("align_available")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        Ok(worker)
+    }
+
     fn roundtrip(
         &mut self,
         req: &Value,
@@ -368,4 +414,171 @@ impl MlWorker {
         Ok(words)
     }
 
+    /// Gracefully stop Python so `personal.shutdown()` releases any Qwen subprocess GPU VRAM.
+    pub fn shutdown_graceful(&mut self) {
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.write_all(b"{\"op\":\"shutdown\"}\n");
+            let _ = stdin.flush();
+            drop(stdin);
+        }
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                _ => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for MlWorker {
+    fn drop(&mut self) {
+        self.shutdown_graceful();
+    }
+}
+
+/// Thread-safe facade owning a lazy, warm `MlWorker` plus native HTTP Ollama dispatch.
+#[derive(Default)]
+pub struct SpeechBackend {
+    worker: Mutex<Option<MlWorker>>,
+    align_cached: Mutex<Option<bool>>,
+}
+
+impl SpeechBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn is_native_ollama(voice: &VoiceSelection) -> bool {
+        voice.engine == "ollama" && config::load_settings().ollama_host.starts_with("http://")
+    }
+
+    fn with_worker<T>(
+        &self,
+        f: impl FnOnce(&mut MlWorker) -> std::result::Result<T, RoundtripErr>,
+    ) -> Result<T> {
+        let mut guard = self
+            .worker
+            .lock()
+            .map_err(|_| NarraReelError::Engine("ML worker lock poisoned.".into()))?;
+        if guard.is_none() {
+            let w = MlWorker::spawn()?;
+            if let Ok(mut cached) = self.align_cached.lock() {
+                *cached = Some(w.align_available());
+            }
+            *guard = Some(w);
+        }
+        match f(guard.as_mut().unwrap()) {
+            Ok(val) => Ok(val),
+            Err(RoundtripErr::App(err)) => Err(err),
+            Err(RoundtripErr::Transport(err)) => {
+                *guard = None;
+                Err(err)
+            }
+        }
+    }
+
+    /// Check faster-whisper availability. When `allow_spawn == false` (e.g. unauthenticated
+    /// `/api/health`), returns the cached value without spawning a Python worker.
+    pub fn align_available(&self, allow_spawn: bool) -> bool {
+        if let Ok(guard) = self.align_cached.lock() {
+            if let Some(flag) = *guard {
+                return flag;
+            }
+        }
+        if !allow_spawn {
+            return false;
+        }
+        if config::find_python().is_none() {
+            return false;
+        }
+        self.with_worker(|w| Ok(w.align_available())).unwrap_or_default()
+    }
+
+    pub fn engines(&self, exclude: &[&str]) -> Result<Vec<EngineInfo>> {
+        self.with_worker(|w| w.engines(exclude))
+    }
+
+    pub fn voices(
+        &self,
+        engine: Option<&str>,
+        language: Option<&str>,
+        exclude: &[&str],
+    ) -> Result<Vec<VoiceInfo>> {
+        self.with_worker(|w| w.voices(engine, language, exclude))
+    }
+
+    pub fn voice_meta(&self, voice: &VoiceSelection) -> Result<VoiceMeta> {
+        if Self::is_native_ollama(voice) {
+            return ollama_voice_meta_native(voice);
+        }
+        self.with_worker(|w| w.voice_meta(voice))
+    }
+
+    pub fn synthesize(
+        &self,
+        unit: &SynthUnit,
+        voice: &VoiceSelection,
+        beat_idx: usize,
+    ) -> Result<SentenceAudio> {
+        if Self::is_native_ollama(voice) {
+            return ollama_synthesize_native(&unit.text, voice);
+        }
+        self.with_worker(|w| w.synthesize(unit, voice, beat_idx))
+    }
+
+    pub fn align(
+        &self,
+        samples: &[f32],
+        sample_rate: u32,
+        language: Option<&str>,
+    ) -> Result<Vec<(String, f64, f64)>> {
+        self.with_worker(|w| w.align(samples, sample_rate, language))
+    }
+
+    /// Execute a JSON RPC op on the ML sidecar (returning `data` JSON + optional binary payload).
+    pub fn call_op(
+        &self,
+        req: Value,
+        bin_payload: Option<&[u8]>,
+    ) -> Result<(Value, Vec<u8>)> {
+        self.with_worker(|w| w.roundtrip(&req, bin_payload, None))
+    }
+
+    /// Execute a long-running JSON RPC op with live progress callback.
+    pub fn call_op_progress(
+        &self,
+        req: Value,
+        mut on_progress: impl FnMut(f64, String),
+    ) -> Result<Value> {
+        let (header, _) = self.with_worker(|w| w.roundtrip(&req, None, Some(&mut on_progress)))?;
+        Ok(header.get("data").cloned().unwrap_or(Value::Null))
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(mut guard) = self.worker.lock() {
+            if let Some(mut w) = guard.take() {
+                w.shutdown_graceful();
+            }
+        }
+    }
+
+    /// Shut down the worker while holding its mutex, then run `f` before any caller can respawn it.
+    pub fn shutdown_and_run<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let mut guard = self
+            .worker
+            .lock()
+            .map_err(|_| NarraReelError::Engine("ML worker lock poisoned.".into()))?;
+        if let Some(mut w) = guard.take() {
+            w.shutdown_graceful();
+        }
+        f()
+    }
 }
