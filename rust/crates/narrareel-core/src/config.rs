@@ -72,6 +72,68 @@ pub fn home_dir() -> PathBuf {
     user_home().join(".narrareel")
 }
 
+pub fn storage_file() -> PathBuf {
+    home_dir().join("storage.json")
+}
+
+pub fn chosen_dir() -> Option<PathBuf> {
+    if let Ok(v) = env::var("NARRAREEL_MODEL_DIR") {
+        if !v.trim().is_empty() {
+            return Some(expand_tilde(v.trim()));
+        }
+    }
+    let text = fs::read_to_string(storage_file()).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let dir = val.get("model_dir")?.as_str()?;
+    if dir.trim().is_empty() {
+        None
+    } else {
+        Some(expand_tilde(dir.trim()))
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    chosen_dir().unwrap_or_else(home_dir)
+}
+
+fn ensure_sub(name: &str) -> PathBuf {
+    let p = data_dir().join(name);
+    let _ = fs::create_dir_all(&p);
+    p
+}
+
+pub fn models_dir() -> PathBuf {
+    ensure_sub("models")
+}
+
+pub fn voices_dir() -> PathBuf {
+    ensure_sub("voices")
+}
+
+pub fn cache_dir() -> PathBuf {
+    ensure_sub("cache")
+}
+
+pub fn jobs_dir() -> PathBuf {
+    ensure_sub("jobs")
+}
+
+pub fn uploads_dir() -> PathBuf {
+    ensure_sub("uploads")
+}
+
+pub fn user_fonts_dir() -> PathBuf {
+    let p = data_dir().join("fonts").join("user");
+    let _ = fs::create_dir_all(&p);
+    p
+}
+
+pub fn user_presets_dir() -> PathBuf {
+    let p = data_dir().join("presets").join("user");
+    let _ = fs::create_dir_all(&p);
+    p
+}
+
 /// Locate the repository / package root containing `narrareel/presets` and `narrareel/assets`.
 pub fn repo_root() -> PathBuf {
     if let Ok(v) = env::var("NARRAREEL_ROOT") {
@@ -157,6 +219,13 @@ pub fn find_on_path(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub fn is_subpath(child: &Path, parent: &Path) -> bool {
+    match (child.canonicalize(), parent.canonicalize()) {
+        (Ok(c), Ok(p)) => c.starts_with(&p),
+        _ => false,
+    }
 }
 
 pub fn load_settings() -> Settings {
