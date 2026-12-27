@@ -493,3 +493,331 @@ fn synthesize_units(
     }
     Ok(clips)
 }
+
+fn target_report(
+    analysis: &ScriptAnalysis,
+    duration_s: f64,
+    target: Option<f64>,
+) -> (Option<bool>, Option<String>) {
+    let Some(t) = target.filter(|&v| v.is_finite() && v > 0.0) else {
+        return (None, None);
+    };
+    if (duration_s - t).abs() <= TARGET_TOLERANCE * t {
+        return (Some(true), None);
+    }
+    let wps = if duration_s > 0.0 {
+        analysis.word_count as f64 / duration_s
+    } else {
+        0.0
+    };
+    let words = ((duration_s - t).abs() * wps).round() as usize;
+    let verb = if duration_s > t { "Cut" } else { "Add" };
+    (
+        Some(false),
+        Some(format!(
+            "Your audio is {} (target {}). {verb} about {words} words for an exact fit.",
+            duration::format_duration(duration_s),
+            duration::format_duration(t)
+        )),
+    )
+}
+
+pub fn speak(
+    script: &str,
+    voice: &VoiceSelection,
+    ws: &Workspace,
+    opts: &SpeakOptions,
+    backend: &SpeechBackend,
+    progress: Option<&(dyn Fn(ProgressEvent) + Sync)>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<SynthesisResult> {
+    let analysis = analyze_script(script);
+    speak_analysis(&analysis, voice, ws, opts, backend, progress, cancel)
+}
+
+pub fn speak_analysis(
+    analysis: &ScriptAnalysis,
+    voice: &VoiceSelection,
+    ws: &Workspace,
+    opts: &SpeakOptions,
+    backend: &SpeechBackend,
+    progress: Option<&(dyn Fn(ProgressEvent) + Sync)>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<SynthesisResult> {
+    emit(progress, "prepare", 0.0, "Analysing script");
+    if analysis.word_count == 0 {
+        return Err(NarraReelError::Script(
+            "Your script is empty. Paste or type some text first.".into(),
+        ));
+    }
+    let mut voice_clean = voice.clone();
+    voice_clean.validate()?;
+    if let Some(t) = opts.target_seconds {
+        if !t.is_finite() || t <= 0.0 {
+            return Err(NarraReelError::Script(
+                "Target duration must be longer than zero.".into(),
+            ));
+        }
+    }
+    if let Some(sc) = opts.pause_scale {
+        if !sc.is_finite() || sc <= 0.0 {
+            return Err(NarraReelError::Script(
+                "Pause scale must be positive.".into(),
+            ));
+        }
+    }
+    if let Some(lufs) = opts.loudness {
+        if !(-30.0..=-6.0).contains(&lufs) {
+            return Err(NarraReelError::Script(
+                "Loudness target must be between -30 and -6 LUFS.".into(),
+            ));
+        }
+    }
+    let target_opt = opts.target_seconds.filter(|&t| t.is_finite() && t > 0.0);
+
+    let expressive =
+        voice_clean.expressive || voice_clean.emotion_ref.is_some() || analysis.director_tags > 0;
+    let units = synthesis_units(analysis, 60, expressive, 34);
+    let (cps, basis) = duration::get_cps(Some(&voice_clean.voice_ref()), &analysis.language_hint);
+
+    let mut speed = voice_clean.speed;
+    let mut scale = opts.pause_scale.unwrap_or(1.0);
+    if let Some(target_s) = target_opt {
+        let p = duration::plan(analysis, Some(cps), Some(target_s), basis);
+        if let Some(opt) = p.options.iter().find(|o| o.kind == opts.plan_option) {
+            if let Some(sp) = opt.speed {
+                speed = sp;
+            }
+            if let Some(sc) = opt.pause_scale {
+                scale = sc;
+            }
+        }
+    }
+    speed = speed.clamp(duration::MIN_SPEED, duration::MAX_SPEED);
+
+    let cache = if opts.use_cache {
+        Some(SentenceCache::new(None, true))
+    } else {
+        None
+    };
+
+    emit(progress, "prepare", 0.02, "Preparing voice");
+    let meta = backend.voice_meta(&voice_clean)?;
+    let lo_total = duration::layout_total(analysis, &units, duration::SCALE_MIN, expressive);
+    let hi_total = duration::layout_total(analysis, &units, duration::SCALE_MAX, expressive);
+
+    let tempo_fit = |speech: f64, target_s: f64| -> (f64, bool) {
+        let budget = target_s - speech;
+        if (lo_total..=hi_total).contains(&budget) {
+            return (1.0, true);
+        }
+        let edge_total = if budget > hi_total { hi_total } else { lo_total };
+        let needed = target_s - edge_total;
+        let wanted = if needed > 0.0 {
+            speech / needed
+        } else {
+            1.0 + 10.0 * MAX_TEMPO_CORRECTION
+        };
+        let factor = wanted.clamp(1.0 - MAX_TEMPO_CORRECTION, 1.0 + MAX_TEMPO_CORRECTION);
+        (factor, (wanted - factor).abs() < 1e-9)
+    };
+
+    let mut used_voice = voice_clean.clone();
+    let mut clips = Vec::new();
+    let mut speech_actual = 0.0;
+
+    for attempt in 0..2 {
+        speed = speed.clamp(duration::MIN_SPEED, duration::MAX_SPEED);
+        used_voice.speed = speed;
+        clips = synthesize_units(
+            backend,
+            &used_voice,
+            &meta,
+            &units,
+            cache.as_ref(),
+            expressive,
+            0.02,
+            0.76,
+            progress,
+            cancel,
+        )?;
+        speech_actual = clips.iter().map(|c| c.seconds()).sum();
+        let Some(target_s) = target_opt else {
+            break;
+        };
+        if attempt == 1 {
+            break;
+        }
+        let planned = duration::speech_seconds(analysis, cps, speed);
+        if (speech_actual - planned).abs() <= 0.03 * planned && tempo_fit(speech_actual, target_s).1
+        {
+            break;
+        }
+        let measured_cps = analysis.char_count as f64 / (speech_actual * used_voice.speed).max(1e-6);
+        let replan = duration::plan(analysis, Some(measured_cps), Some(target_s), "calibrated");
+        if let Some(opt) = replan.options.iter().find(|o| o.kind == opts.plan_option) {
+            let new_speed = opt
+                .speed
+                .unwrap_or(speed)
+                .clamp(duration::MIN_SPEED, duration::MAX_SPEED);
+            if (new_speed - speed).abs() < 0.02 {
+                break;
+            }
+            speed = new_speed;
+            scale = opt.pause_scale.unwrap_or(scale);
+        } else {
+            break;
+        }
+    }
+
+    if let Some(target_s) = target_opt {
+        let (factor, _) = tempo_fit(speech_actual, target_s);
+        if (factor - 1.0).abs() > 1e-6 {
+            for clip in &mut clips {
+                clip.samples = audio::change_tempo(&clip.samples, factor, SAMPLE_RATE)?;
+                clip.tempo *= factor;
+            }
+            speech_actual = clips.iter().map(|c| c.seconds()).sum();
+        }
+        scale = duration::solve_pause_scale(analysis, &units, target_s - speech_actual, expressive);
+    }
+
+    let (lead, pauses, tail) = duration::pause_layout(analysis, &units, scale, expressive);
+    let slices: Vec<&[f32]> = clips.iter().map(|c| c.samples.as_slice()).collect();
+    let (mut audio_buf, spans) =
+        audio::assemble(&slices, &pauses, lead, tail, SAMPLE_RATE, expressive)?;
+
+    // Check alignment availability ONCE (never spawn/stream PCM per sentence when absent).
+    let align_lang = match analysis.language_hint.as_str() {
+        "en" | "hi" | "ta" | "ru" => Some(analysis.language_hint.as_str()),
+        _ => None,
+    };
+    let need_align_check = opts.timing != "estimated" && clips.iter().any(|c| c.words.is_none());
+    let use_align = need_align_check
+        && (opts.timing == "aligned"
+            || (opts.timing == "auto" && backend.align_available(false)));
+
+    let mut words: Vec<WordTiming> = Vec::new();
+    for (i, (clip, &(start, end))) in clips.iter().zip(spans.iter()).enumerate() {
+        check_cancel(cancel)?;
+        let lo = clip.unit.token_start;
+        let hi = clip.unit.token_end;
+        let tokens = &analysis.tokens[lo..hi];
+        let part = if let Some(ref raw_w) = clip.words {
+            if opts.timing != "estimated" {
+                native_timings(
+                    tokens,
+                    lo,
+                    raw_w,
+                    start,
+                    clip.trim_offset,
+                    clip.tempo,
+                    end - start,
+                    "native",
+                )
+            } else {
+                estimate_timings(tokens, lo, (start, end))
+            }
+        } else if use_align {
+            match backend.align(&clip.samples, SAMPLE_RATE, align_lang) {
+                Ok(found) if !found.is_empty() => {
+                    native_timings(tokens, lo, &found, start, 0.0, 1.0, end - start, "aligned")
+                }
+                _ => estimate_timings(tokens, lo, (start, end)),
+            }
+        } else {
+            estimate_timings(tokens, lo, (start, end))
+        };
+        words.extend(part);
+        emit(
+            progress,
+            "timing",
+            0.80 + 0.05 * ((i + 1) as f64 / clips.len().max(1) as f64),
+            "Timing words",
+        );
+    }
+
+    let mut sentence_bounds: HashMap<usize, (f64, f64)> = HashMap::new();
+    for (clip, &(s, e)) in clips.iter().zip(spans.iter()) {
+        for &sidx in clip.unit.all_sentences() {
+            sentence_bounds
+                .entry(sidx)
+                .and_modify(|(lo_s, hi_s)| {
+                    *lo_s = lo_s.min(s);
+                    *hi_s = hi_s.max(e);
+                })
+                .or_insert((s, e));
+        }
+    }
+    let limits: Vec<(f64, f64)> = words
+        .iter()
+        .map(|w| {
+            let sidx = analysis.tokens[w.token_idx].sentence_idx;
+            sentence_bounds.get(&sidx).copied().unwrap_or((w.start, w.end))
+        })
+        .collect();
+    words = enforce_quality(&words, Some(&limits), MIN_WORD_SECONDS);
+
+    emit(progress, "voice", 0.86, "Polishing audio");
+    check_cancel(cancel)?;
+    if expressive {
+        audio_buf = audio::apply_word_emphasis(&audio_buf, &words, &analysis.tokens, SAMPLE_RATE, 1.6);
+    } else if opts.energy_processing {
+        audio_buf = audio::apply_energy(&audio_buf, voice_clean.energy, SAMPLE_RATE)?;
+    }
+    let lufs = opts
+        .loudness
+        .unwrap_or_else(|| config::load_settings().loudness_lufs);
+    audio_buf = audio::loudnorm_two_pass(&audio_buf, SAMPLE_RATE, lufs, -1.0)?;
+    let dur_s = audio_buf.len() as f64 / SAMPLE_RATE as f64;
+
+    let wav = ws.file("voice.wav");
+    let mp3 = ws.file("voice.mp3");
+    audio::write_wav(&wav, &audio_buf, SAMPLE_RATE)?;
+    audio::encode_mp3(&wav, &mp3, "192k")?;
+    ws.write_json("words.json", &words)?;
+    fs::write(ws.file("captions.srt"), build_srt(analysis, &words))?;
+
+    let sentence_spans: Vec<(f64, f64)> = analysis
+        .sentences
+        .iter()
+        .map(|s| sentence_bounds.get(&s.idx).copied().unwrap_or((0.0, 0.0)))
+        .collect();
+    let (met, note) = target_report(analysis, dur_s, target_opt);
+    ws.write_json(
+        "project.json",
+        &serde_json::json!({
+            "script": analysis.text,
+            "voice": used_voice,
+            "target_seconds": target_opt,
+            "speed": speed,
+            "pause_scale": scale,
+            "duration": dur_s,
+            "target_met": met,
+            "note": note,
+        }),
+    )?;
+    if analysis.char_count >= 100 && speech_actual > 0.0 {
+        let _ = duration::update_calibration(
+            &voice_clean.voice_ref(),
+            analysis.char_count,
+            speech_actual,
+            speed.max(0.01),
+        );
+    }
+
+    emit(progress, "done", 1.0, "Done");
+    Ok(SynthesisResult {
+        audio_wav: wav,
+        audio_mp3: Some(mp3),
+        duration: dur_s,
+        sample_rate: SAMPLE_RATE,
+        words,
+        sentence_spans,
+        target_seconds: target_opt,
+        target_met: met,
+        note,
+        speed,
+        pause_scale: scale,
+    })
+}
