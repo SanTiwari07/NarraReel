@@ -117,3 +117,125 @@ fn byte_to_char_map(s: &str) -> Vec<usize> {
     map[s.len()] = ci;
     map
 }
+
+fn split_line(line: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = 0usize;
+    for m in TERM_RUN_RE.find_iter(line) {
+        let matched = m.as_str();
+        let run = matched.trim_end();
+        let end = m.start() + run.len();
+        let core = run.trim_end_matches(['"', '\'', '”', '’', ')', ']', '»']);
+        let rest = line[end..].trim_start();
+        let nxt = rest
+            .trim_start_matches(['"', '\'', '“', '‘', '«'])
+            .chars()
+            .next();
+        let ws = line[..m.start()].rfind(' ');
+        let word_start = ws.map(|i| i + 1).unwrap_or(0);
+        let word = line[word_start..end]
+            .trim_start_matches(['"', '\'', '“', '‘', '(', '[', '«']);
+        let word_l = word
+            .to_lowercase()
+            .trim_end_matches(['"', '\'', '”', '’', ')', ']', '»'])
+            .to_string();
+
+        if core.contains('…')
+            || core.ends_with("..")
+            || (core.len() >= 2 && core.chars().all(|c| c == '.'))
+        {
+            if nxt.map(|c| c.is_lowercase()).unwrap_or(false) {
+                continue;
+            }
+        } else if core == "." {
+            if NEVER_SPLIT.contains(&word_l.as_str()) {
+                continue;
+            }
+            if SPLIT_IF_CAPITAL.contains(&word_l.as_str())
+                && !nxt.map(|c| c.is_uppercase()).unwrap_or(false)
+            {
+                continue;
+            }
+        }
+        spans.push((start, end));
+        start = end;
+        while line.as_bytes().get(start) == Some(&b' ') {
+            start += 1;
+        }
+    }
+    if start < line.len() && !line[start..].trim().is_empty() {
+        spans.push((start, line.len()));
+    }
+    spans
+}
+
+fn ends_with_terminator(text: &str) -> bool {
+    let trimmed = text.trim_end_matches(['"', '\'', '”', '’', ')', ']', '»']);
+    trimmed
+        .chars()
+        .last()
+        .map(|c| TERMINATORS.contains(c))
+        .unwrap_or(false)
+}
+
+#[derive(Debug, Clone)]
+struct Seg {
+    start_byte: usize,
+    end_byte: usize,
+    para: usize,
+}
+
+fn segments(text: &str) -> Vec<Seg> {
+    let mut segs = Vec::new();
+    let mut offset = 0usize;
+    let mut para = 0usize;
+    let mut started_any = false;
+    let mut new_para = true;
+    for line in text.split('\n') {
+        let base = offset;
+        offset += line.len() + 1;
+        if line.trim().is_empty() {
+            new_para = true;
+            continue;
+        }
+        if new_para {
+            if started_any {
+                para += 1;
+            }
+            started_any = true;
+            new_para = false;
+        }
+        for (s, e) in split_line(line) {
+            segs.push(Seg {
+                start_byte: base + s,
+                end_byte: base + e,
+                para,
+            });
+        }
+    }
+    segs
+}
+
+fn merge_fragments(text: &str, segs: Vec<Seg>) -> Vec<Seg> {
+    let mut merged: Vec<Seg> = Vec::new();
+    for seg in segs {
+        let body = &text[seg.start_byte..seg.end_byte];
+        let words = body.split_whitespace().filter(|w| is_wordlike(w)).count();
+        if let Some(prev) = merged.last_mut() {
+            if prev.para == seg.para && words < 2 && !ends_with_terminator(body) {
+                prev.end_byte = seg.end_byte;
+                continue;
+            }
+        }
+        merged.push(seg);
+    }
+    merged
+}
+
+pub fn spoken_char_count(tokens: &[Token]) -> usize {
+    tokens
+        .iter()
+        .flat_map(|t| t.text.chars())
+        .filter(|&ch| ch.is_alphanumeric() || is_combining_mark(ch))
+        .count()
+}
