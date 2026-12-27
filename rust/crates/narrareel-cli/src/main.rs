@@ -29,6 +29,37 @@ const VIDEO_SUFFIXES: &[&str] = &[".mp4", ".webm", ".mov"];
 const IMAGE_SUFFIXES: &[&str] = &[".png", ".jpg", ".jpeg", ".webp", ".bmp"];
 const BG_VIDEO_SUFFIXES: &[&str] = &[".mp4", ".mov", ".webm", ".mkv", ".m4v"];
 
+static CTRL_C_FLAG: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+
+fn install_cancel_handler() -> Arc<AtomicBool> {
+    let flag = CTRL_C_FLAG
+        .get_or_init(|| {
+            let f = Arc::new(AtomicBool::new(false));
+            #[cfg(windows)]
+            {
+                extern "system" {
+                    fn SetConsoleCtrlHandler(
+                        handler: Option<extern "system" fn(u32) -> i32>,
+                        add: i32,
+                    ) -> i32;
+                }
+                extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
+                    if let Some(fl) = CTRL_C_FLAG.get() {
+                        fl.store(true, Ordering::Relaxed);
+                    }
+                    1 // handled -> allows running pipeline to cancel & drop MlWorker cleanly
+                }
+                unsafe {
+                    SetConsoleCtrlHandler(Some(ctrl_handler), 1);
+                }
+            }
+            f
+        })
+        .clone();
+    flag.store(false, Ordering::Relaxed);
+    flag
+}
+
 #[derive(Parser)]
 #[command(
     name = "narrareel",
@@ -106,6 +137,48 @@ enum Commands {
         yes: bool,
     },
 
+    /// Narrate a script: writes voice.mp3, voice.wav, words.json and captions.srt.
+    Speak {
+        /// Script file ('-' reads stdin)
+        script: String,
+        /// <engine>:<voice>
+        #[arg(long, default_value = DEFAULT_VOICE)]
+        voice: String,
+        /// 0.5 - 2.0 (not with --target)
+        #[arg(long)]
+        speed: Option<f64>,
+        /// Exact length: 60s, 6m, 1:30 ...
+        #[arg(long)]
+        target: Option<String>,
+        /// 0 calm .. 1 hype
+        #[arg(long, default_value_t = 0.5)]
+        energy: f64,
+        /// default or turbo (Chatterbox)
+        #[arg(long = "voice-style", default_value = "default")]
+        voice_style: String,
+        /// Use per-beat emotion cues, dynamic pauses and room tone
+        #[arg(long)]
+        expressive: bool,
+        /// Emotion reference ('auto', emotion name like 'relief', or local WAV path)
+        #[arg(long = "emotion-ref")]
+        emotion_ref: Option<String>,
+        /// Prosody transfer blend 0..1 (preserves target voice identity)
+        #[arg(long = "emotion-strength", default_value_t = 0.5)]
+        emotion_strength: f64,
+        /// Output folder
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// auto, estimated or aligned
+        #[arg(long, default_value = "auto")]
+        timing: String,
+        /// Download models without asking
+        #[arg(short, long)]
+        yes: bool,
+        /// Machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+    },
+
     /// List caption fonts (use the id with --font).
     Fonts {
         #[arg(long)]
@@ -120,6 +193,23 @@ enum Commands {
 
     /// List video formats (use the id with --format).
     Formats {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Save a recording as a cloned voice.
+    Clone {
+        /// Recording file: WAV, MP3, M4A...
+        recording: PathBuf,
+        /// Name for this voice
+        #[arg(long)]
+        name: String,
+        /// Language of the recording, e.g. en or hi
+        #[arg(long, default_value = "en")]
+        language: String,
+        /// Confirm the voice is yours or you have explicit permission
+        #[arg(long = "i-have-consent")]
+        i_have_consent: bool,
         #[arg(long)]
         json: bool,
     },
@@ -623,6 +713,114 @@ fn run(cli: Cli) -> Result<i32> {
             Ok(0)
         }
 
+        Commands::Speak {
+            script,
+            voice,
+            speed,
+            target,
+            energy,
+            voice_style,
+            expressive,
+            emotion_ref,
+            emotion_strength,
+            output,
+            timing,
+            yes,
+            json: json_out,
+        } => {
+            if speed.is_some() && target.is_some() {
+                return Err(NarraReelError::Script(
+                    "Use either --speed or --target, not both.".into(),
+                ));
+            }
+            if !matches!(timing.as_str(), "auto" | "estimated" | "aligned") {
+                return Err(NarraReelError::Script(
+                    "--timing must be auto, estimated or aligned.".into(),
+                ));
+            }
+            let text = read_script(&script)?;
+            let eff_expressive = expressive
+                || emotion_ref
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
+            let selection = VoiceSelection::parse(
+                &voice,
+                speed.unwrap_or(1.0),
+                energy,
+                &voice_style,
+                eff_expressive,
+                emotion_ref,
+                emotion_strength,
+            )?;
+            let target_s = target
+                .as_deref()
+                .map(duration::parse_duration)
+                .transpose()?;
+            let analysis = analyze_script(&text);
+            if analysis.word_count == 0 {
+                return Err(NarraReelError::Script(
+                    "Your script is empty. Paste or type some text first.".into(),
+                ));
+            }
+
+            let cancel = install_cancel_handler();
+            let backend = SpeechBackend::new();
+            ensure_engine_ready(&backend, &selection.engine, yes, json_out)?;
+
+            let ws = match output {
+                Some(dir) => Workspace::new(dir)?,
+                None => Workspace::create(None)?,
+            };
+            let opts = SpeakOptions {
+                target_seconds: target_s,
+                timing,
+                ..SpeakOptions::default()
+            };
+            let printer = progress_printer(!json_out && io::stderr().is_terminal());
+            let result = pipeline::speak_analysis(
+                &analysis,
+                &selection,
+                &ws,
+                &opts,
+                &backend,
+                Some(&printer),
+                Some(&cancel),
+            );
+            backend.shutdown();
+            let result = result?;
+
+            if json_out {
+                emit_json(&json!({
+                    "folder": ws.path,
+                    "audio_wav": result.audio_wav,
+                    "audio_mp3": result.audio_mp3,
+                    "duration": result.duration,
+                    "sample_rate": result.sample_rate,
+                    "words": result.words.len(),
+                    "sentence_spans": result.sentence_spans,
+                    "target_seconds": result.target_seconds,
+                    "target_met": result.target_met,
+                    "note": result.note,
+                    "speed": result.speed,
+                    "pause_scale": result.pause_scale,
+                }))?;
+                return Ok(0);
+            }
+            println!(
+                "Done: {} of narration in {}",
+                duration::format_duration(result.duration),
+                ws.path.display()
+            );
+            for name in ["voice.mp3", "voice.wav", "words.json", "captions.srt"] {
+                println!("  {}", ws.file(name).display());
+            }
+            if let Some(ref note) = result.note {
+                eprintln!("{note}");
+            }
+            Ok(0)
+        }
+
         Commands::Fonts { json: json_out } => {
             let found = captions::list_fonts(None)?;
             if json_out {
@@ -672,6 +870,86 @@ fn run(cli: Cli) -> Result<i32> {
                 };
                 println!("{:<10} {:<28} {size}", f.id, f.name);
             }
+            Ok(0)
+        }
+
+        Commands::Clone {
+            recording,
+            name,
+            language,
+            i_have_consent,
+            json: json_out,
+        } => {
+            if !recording.is_file() {
+                return Err(NarraReelError::Script(format!(
+                    "Recording not found: {}",
+                    recording.display()
+                )));
+            }
+            let meta = fs::metadata(&recording)?;
+            if meta.len() == 0 {
+                return Err(NarraReelError::Script("The recording is empty.".into()));
+            }
+            if meta.len() > MAX_CLONE_BYTES {
+                return Err(NarraReelError::Script(
+                    "That recording is larger than 25 MB.".into(),
+                ));
+            }
+            if !i_have_consent {
+                println!("{}", voices::CONSENT_TEXT);
+                if !confirm("Do you confirm this?", false)? {
+                    return Err(NarraReelError::Script(
+                        "Voice cloning needs your confirmation about whose voice this is.".into(),
+                    ));
+                }
+            }
+            let mut data = Vec::with_capacity(meta.len() as usize);
+            File::open(&recording)?
+                .take(MAX_CLONE_BYTES + 1)
+                .read_to_end(&mut data)?;
+            if data.len() as u64 > MAX_CLONE_BYTES {
+                return Err(NarraReelError::Script(
+                    "That recording is larger than 25 MB.".into(),
+                ));
+            }
+            let backend = SpeechBackend::new();
+            let (header, _) = backend.call_op(
+                json!({
+                    "op": "clone_create",
+                    "name": name,
+                    "consent": true,
+                    "language": language,
+                    "bin_bytes": data.len(),
+                }),
+                Some(&data),
+            )?;
+            backend.shutdown();
+            let payload = header.get("data").cloned().unwrap_or(Value::Null);
+            if json_out {
+                emit_json(&payload)?;
+                return Ok(0);
+            }
+            if let Some(checks) = payload
+                .get("quality")
+                .and_then(|q| q.get("checks"))
+                .and_then(|c| c.as_array())
+            {
+                for c in checks {
+                    let st = match c["status"].as_str().unwrap_or("") {
+                        "ok" => "OK  ",
+                        "warn" => "WARN",
+                        _ => "FAIL",
+                    };
+                    println!(
+                        "[{st}] {}: {}",
+                        c["label"].as_str().unwrap_or(""),
+                        c["detail"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            let pid = payload["profile"]["id"].as_str().unwrap_or("");
+            let pname = payload["profile"]["name"].as_str().unwrap_or("");
+            println!("Saved voice '{pname}'. Use it with:  --voice chatterbox:{pid}");
             Ok(0)
         }
 
