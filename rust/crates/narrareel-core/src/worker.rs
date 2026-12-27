@@ -79,6 +79,332 @@ pub struct SentenceAudio {
     pub voice_key: String,
 }
 
+// ------------------------------------------------------------------ Native HTTP Ollama client
+
+struct ParsedHttpUrl {
+    host: String,
+    port: u16,
+    base_path: String,
+}
+
+fn parse_plain_http(raw: &str) -> Option<ParsedHttpUrl> {
+    let rest = raw.strip_prefix("http://")?;
+    if rest.contains('@') || rest.contains('?') || rest.contains('#') {
+        return None;
+    }
+    let (authority, base_path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], rest[idx..].trim_end_matches('/').to_string()),
+        None => (rest, String::new()),
+    };
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let end = bracketed.find(']')?;
+        let h = &bracketed[..end];
+        let after = &bracketed[end + 1..];
+        let p = if after.is_empty() {
+            80
+        } else {
+            let port_str = after.strip_prefix(':')?;
+            port_str.parse::<u16>().ok()?
+        };
+        (h.to_string(), p)
+    } else if let Some((h, p_str)) = authority.rsplit_once(':') {
+        (h.to_string(), p_str.parse::<u16>().ok()?)
+    } else {
+        (authority.to_string(), 80)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(ParsedHttpUrl {
+        host,
+        port,
+        base_path,
+    })
+}
+
+fn format_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn is_local_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
+fn ollama_language(model: &str) -> String {
+    let tag = model.rsplit(':').next().unwrap_or("");
+    let tag = tag.strip_prefix("40m-").unwrap_or(tag);
+    if tag == "multilingual" {
+        return "multi".to_string();
+    }
+    if matches!(tag, "de" | "es" | "fr" | "pt") {
+        tag.to_string()
+    } else {
+        "en".to_string()
+    }
+}
+
+fn http_request(
+    base_url: &str,
+    path: &str,
+    body: Option<&Value>,
+    speech: bool,
+) -> Result<(u16, Vec<u8>)> {
+    let parsed = parse_plain_http(base_url).ok_or_else(|| {
+        NarraReelError::EngineUnavailable(
+            "Set NARRAREEL_OLLAMA_HOST to an HTTP base URL without credentials, e.g. http://localhost:11434.".to_string(),
+        )
+    })?;
+    let host_port = format_host_port(&parsed.host, parsed.port);
+    let addrs: Vec<_> = host_port
+        .to_socket_addrs()
+        .map_err(|e| {
+            NarraReelError::EngineUnavailable(format!(
+                "Could not resolve speech server {base_url}: {e}"
+            ))
+        })?
+        .collect();
+    if addrs.is_empty() {
+        return Err(NarraReelError::EngineUnavailable(format!(
+            "Could not resolve {base_url}."
+        )));
+    }
+    let connect_timeout = if is_local_host(&parsed.host) {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(3)
+    };
+    let mut connected = None;
+    for addr in addrs {
+        if let Ok(s) = TcpStream::connect_timeout(&addr, connect_timeout) {
+            connected = Some(s);
+            break;
+        }
+    }
+    let mut stream = connected.ok_or_else(|| {
+        NarraReelError::EngineUnavailable(format!(
+            "Could not reach the speech server at {base_url}. Check NARRAREEL_OLLAMA_HOST."
+        ))
+    })?;
+    let io_timeout = if speech {
+        Duration::from_secs(120)
+    } else {
+        Duration::from_secs(3)
+    };
+    let _ = stream.set_read_timeout(Some(io_timeout));
+    let _ = stream.set_write_timeout(Some(io_timeout));
+
+    let payload = body
+        .map(|v| serde_json::to_vec(v).unwrap_or_default())
+        .unwrap_or_default();
+    let method = if body.is_some() { "POST" } else { "GET" };
+    let full_path = format!("{}{}", parsed.base_path, path);
+    let mut req = format!(
+        "{method} {full_path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n"
+    );
+    if body.is_some() {
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        ));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| {
+        NarraReelError::EngineUnavailable(format!("Speech server write failed: {e}"))
+    })?;
+    if !payload.is_empty() {
+        stream.write_all(&payload).map_err(|e| {
+            NarraReelError::EngineUnavailable(format!("Speech server body write failed: {e}"))
+        })?;
+    }
+
+    let limit = if speech {
+        MAX_WAV_BYTES
+    } else {
+        MAX_METADATA_BYTES
+    };
+    let wire_cap = limit + (limit / 8).max(262_144);
+    let mut raw = Vec::new();
+    stream
+        .take((wire_cap + 1) as u64)
+        .read_to_end(&mut raw)
+        .map_err(|e| NarraReelError::Engine(format!("Speech server read failed: {e}")))?;
+
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| NarraReelError::Engine("Invalid HTTP response from speech server.".into()))?;
+    let header_str = String::from_utf8_lossy(&raw[..header_end]);
+    let status_line = header_str.lines().next().unwrap_or("");
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| NarraReelError::Engine("Malformed HTTP status from speech server.".into()))?;
+
+    let mut is_chunked = false;
+    let mut content_length: Option<usize> = None;
+    for line in header_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let vl = v.trim();
+            if kl == "transfer-encoding" && vl.to_ascii_lowercase().contains("chunked") {
+                is_chunked = true;
+            } else if kl == "content-length" {
+                content_length = vl.parse::<usize>().ok();
+            }
+        }
+    }
+
+    let body_slice = &raw[header_end + 4..];
+    let decoded = if is_chunked {
+        decode_chunked(body_slice, limit)?
+    } else {
+        if body_slice.len() > limit {
+            return Err(NarraReelError::Engine(
+                "The speech server response is too large.".to_string(),
+            ));
+        }
+        if let Some(expected) = content_length {
+            if body_slice.len() != expected {
+                return Err(NarraReelError::Engine(
+                    "The speech server closed the connection early. Try again.".to_string(),
+                ));
+            }
+        }
+        body_slice.to_vec()
+    };
+    Ok((status, decoded))
+}
+
+fn decode_chunked(data: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let mut saw_terminator = false;
+    while i < data.len() {
+        let Some(rel) = data[i..].windows(2).position(|w| w == b"\r\n") else {
+            return Err(NarraReelError::Engine(
+                "The speech server closed the connection early.".into(),
+            ));
+        };
+        let line = std::str::from_utf8(&data[i..i + rel]).unwrap_or("").trim();
+        let hex = line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(hex, 16)
+            .map_err(|_| NarraReelError::Engine("Invalid chunked transfer encoding.".into()))?;
+        i += rel + 2;
+        if size == 0 {
+            saw_terminator = true;
+            break;
+        }
+        if out.len().saturating_add(size) > limit {
+            return Err(NarraReelError::Engine(
+                "The speech server response is too large.".into(),
+            ));
+        }
+        if i + size + 2 > data.len() || &data[i + size..i + size + 2] != b"\r\n" {
+            return Err(NarraReelError::Engine(
+                "The speech server closed the connection early.".into(),
+            ));
+        }
+        out.extend_from_slice(&data[i..i + size]);
+        i += size + 2;
+    }
+    if !saw_terminator {
+        return Err(NarraReelError::Engine(
+            "The speech server closed the connection early.".into(),
+        ));
+    }
+    Ok(out)
+}
+
+pub fn ollama_voice_meta_native(voice: &VoiceSelection) -> Result<VoiceMeta> {
+    let settings = config::load_settings();
+    if settings.ollama_model.trim().is_empty() {
+        return Err(NarraReelError::EngineUnavailable(
+            "Set NARRAREEL_OLLAMA_MODEL to a speech model such as phonon.".into(),
+        ));
+    }
+    let voice_name = if voice.voice_id == "default" {
+        settings.ollama_voice.clone()
+    } else {
+        voice.voice_id.clone()
+    };
+    let voice_key = serde_json::to_string(&[
+        &settings.ollama_host,
+        &settings.ollama_model,
+        &voice_name,
+    ])
+    .unwrap_or_default();
+    Ok(VoiceMeta {
+        native_speed: false,
+        engine_version: "1".to_string(),
+        voice_key,
+        energy_control: "none".to_string(),
+        language: ollama_language(&settings.ollama_model),
+    })
+}
+
+pub fn ollama_synthesize_native(text: &str, voice: &VoiceSelection) -> Result<SentenceAudio> {
+    if text.trim().is_empty() || text.chars().count() > 4096 {
+        return Err(NarraReelError::Engine(
+            "Ollama needs 1 to 4,096 characters per request. Split long sentences.".into(),
+        ));
+    }
+    let settings = config::load_settings();
+    if settings.ollama_model.trim().is_empty() {
+        return Err(NarraReelError::EngineUnavailable(
+            "Set NARRAREEL_OLLAMA_MODEL to a speech model such as phonon.".into(),
+        ));
+    }
+    let host = &settings.ollama_host;
+    let voice_name = if voice.voice_id == "default" {
+        settings.ollama_voice.clone()
+    } else {
+        voice.voice_id.clone()
+    };
+    let path = if host.ends_with("/v1") {
+        "/audio/speech"
+    } else {
+        "/v1/audio/speech"
+    };
+    let (status, data) = http_request(
+        host,
+        path,
+        Some(&json!({
+            "model": settings.ollama_model,
+            "voice": voice_name,
+            "input": text,
+            "response_format": "wav"
+        })),
+        true,
+    )?;
+    if status != 200 {
+        if status == 404 && !host.ends_with("/v1") {
+            return Err(NarraReelError::EngineUnavailable(format!(
+                "Ollama speech was not found. Update Ollama and run `ollama pull {}`.",
+                settings.ollama_model
+            )));
+        }
+        return Err(NarraReelError::Engine(format!(
+            "Speech failed (HTTP {status}). Check the model, platform support and voice with `narrareel voices --engine ollama`."
+        )));
+    }
+    let (samples, sample_rate) = decode_pcm16_wav(&data)?;
+    let voice_key =
+        serde_json::to_string(&[host, &settings.ollama_model, &voice_name]).unwrap_or_default();
+    Ok(SentenceAudio {
+        samples,
+        sample_rate,
+        words: None,
+        native_speed: false,
+        engine_version: "1".to_string(),
+        voice_key,
+    })
+}
+
 // ------------------------------------------------------------------ Persistent Python ML sidecar
 
 enum RoundtripErr {
