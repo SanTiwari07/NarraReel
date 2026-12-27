@@ -238,38 +238,29 @@ function PlacementPad({
   wide: boolean
   onPick: (position: StylePreset['layout']['position'], align: StylePreset['layout']['align_x']) => void
 }) {
-  const cellRefs = useRef<(HTMLButtonElement | null)[]>([])
-  const checkedRow = Math.max(0, PLACE_ROWS.findIndex((r) => r.id === position))
-  const checkedCol = Math.max(0, PLACE_COLS.findIndex((c) => c.id === align))
+  const cells = useRef<(HTMLButtonElement | null)[]>([])
+  const row = Math.max(0, PLACE_ROWS.findIndex((r) => r.id === position))
+  const col = Math.max(0, PLACE_COLS.findIndex((c) => c.id === align))
+  const selected = row * PLACE_COLS.length + col
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, rowIdx: number, colIdx: number) => {
+  // The map is one tab stop. Arrow keys move focus and selection together, like a radio group,
+  // and stop at the edges. preventDefault keeps the arrows from scrolling the page.
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return
-    let dRow = 0
-    let dCol = 0
-    switch (e.key) {
-      case 'ArrowUp':
-        dRow = -1
-        break
-      case 'ArrowDown':
-        dRow = 1
-        break
-      case 'ArrowLeft':
-        dCol = -1
-        break
-      case 'ArrowRight':
-        dCol = 1
-        break
-      default:
-        return
+    const moves: Record<string, [number, number]> = {
+      ArrowUp: [-1, 0],
+      ArrowDown: [1, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1],
     }
+    const move = moves[e.key]
+    if (!move) return
     e.preventDefault()
-    const nextRow = Math.max(0, Math.min(PLACE_ROWS.length - 1, rowIdx + dRow))
-    const nextCol = Math.max(0, Math.min(PLACE_COLS.length - 1, colIdx + dCol))
-    const nextIndex = nextRow * PLACE_COLS.length + nextCol
-    if (nextRow !== checkedRow || nextCol !== checkedCol) {
-      onPick(PLACE_ROWS[nextRow].id, PLACE_COLS[nextCol].id)
-    }
-    cellRefs.current[nextIndex]?.focus({ preventScroll: true })
+    const nextRow = Math.min(PLACE_ROWS.length - 1, Math.max(0, row + move[0]))
+    const nextCol = Math.min(PLACE_COLS.length - 1, Math.max(0, col + move[1]))
+    if (nextRow === row && nextCol === col) return
+    onPick(PLACE_ROWS[nextRow].id, PLACE_COLS[nextCol].id)
+    cells.current[nextRow * PLACE_COLS.length + nextCol]?.focus({ preventScroll: true })
   }
 
   return (
@@ -277,12 +268,12 @@ function PlacementPad({
       {PLACE_ROWS.map((row, rowIdx) =>
         PLACE_COLS.map((col, colIdx) => {
           const index = rowIdx * PLACE_COLS.length + colIdx
-          const on = rowIdx === checkedRow && colIdx === checkedCol
+          const on = index === selected
           return (
             <button
               key={`${row.id}-${col.id}`}
               ref={(el) => {
-                cellRefs.current[index] = el
+                cells.current[index] = el
               }}
               type="button"
               role="radio"
@@ -292,7 +283,7 @@ function PlacementPad({
               className="placement__cell"
               style={wide ? { aspectRatio: '16 / 9' } : undefined}
               onClick={() => onPick(row.id, col.id)}
-              onKeyDown={(e) => handleKeyDown(e, rowIdx, colIdx)}
+              onKeyDown={onKeyDown}
             />
           )
         }),
@@ -345,7 +336,9 @@ function FineTune() {
     }
   }
 
-  const place = `${PLACE_ROWS.find((r) => r.id === eff.layout.position)?.label ?? ''}, ${PLACE_COLS.find((c) => c.id === eff.layout.align_x)?.label ?? ''}`
+  // Presets saved before horizontal alignment was added are centred.
+  const align = eff.layout.align_x ?? 'center'
+  const place = `${PLACE_ROWS.find((r) => r.id === eff.layout.position)?.label ?? ''}, ${PLACE_COLS.find((c) => c.id === align)?.label ?? ''}`
   const placeName = place.charAt(0).toUpperCase() + place.slice(1)
 
   return (
@@ -416,7 +409,7 @@ function FineTune() {
         <div className="placement-row">
           <PlacementPad
             position={eff.layout.position}
-            align={eff.layout.align_x}
+            align={align}
             wide={!!fmt && !!fmt.width && !!fmt.height && fmt.width > fmt.height}
             onPick={(p, a) => {
               setOverride('layout.position', p)
@@ -424,7 +417,7 @@ function FineTune() {
             }}
           />
           <div className="stack">
-            <p className="field__hint">Tap a spot on this map of the screen, then nudge it if you need to.</p>
+            <p className="field__hint">Tap a spot or use the arrow keys to position your captions.</p>
             <Slider label="Move left or right" value={eff.layout.offset_x} min={-xRange} max={xRange} step={10} onChange={(v) => setOverride('layout.offset_x', v)} format={(v) => (v === 0 ? 'No change' : `${v > 0 ? '+' : ''}${v}`)} />
             <Slider label="Move up or down" value={eff.layout.offset_y} min={-400} max={400} step={10} onChange={(v) => setOverride('layout.offset_y', v)} format={(v) => (v === 0 ? 'No change' : `${v > 0 ? '+' : ''}${v}`)} />
           </div>
