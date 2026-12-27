@@ -242,6 +242,26 @@ def main() -> None:
                 send_error(exc)
             continue
 
+        if op == "align":
+            try:
+                sr = int(req.get("sample_rate", 48000))
+                lang = req.get("language")
+                if not align_available:
+                    send({"ok": True, "words": []})
+                    continue
+                from narrareel.timing import align as aligner
+
+                if not aligner.is_available():
+                    align_available = False
+                    send({"ok": True, "words": []})
+                    continue
+                samples = np.frombuffer(raw_payload, dtype="<f4").copy()
+                found = aligner.align_clip(samples, sr, lang)
+                send({"ok": True, "words": [[w, float(s), float(e)] for (w, s, e) in found]})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
         send({"ok": False, "error": f"Unknown op: {op!r}", "error_type": "ScriptError"})
 
 

@@ -329,4 +329,43 @@ impl MlWorker {
         })
     }
 
+    fn align(
+        &mut self,
+        samples: &[f32],
+        sample_rate: u32,
+        language: Option<&str>,
+    ) -> std::result::Result<Vec<(String, f64, f64)>, RoundtripErr> {
+        let mut pcm = Vec::with_capacity(samples.len() * 4);
+        for &s in samples {
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+        let (header, _) = self.roundtrip(
+            &json!({
+                "op": "align",
+                "pcm_bytes": pcm.len(),
+                "sample_rate": sample_rate,
+                "language": language,
+            }),
+            Some(&pcm),
+            None,
+        )?;
+        let words = header
+            .get("words")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let a = item.as_array()?;
+                        Some((
+                            a.first()?.as_str()?.to_string(),
+                            a.get(1)?.as_f64()?,
+                            a.get(2)?.as_f64()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(words)
+    }
+
 }
