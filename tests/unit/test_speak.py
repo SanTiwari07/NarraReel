@@ -46,6 +46,8 @@ def test_basic_speak_outputs(ws):
     a = analyze_script(SCRIPT)
     assert res.audio_wav.is_file() and res.audio_mp3.is_file()
     assert (ws.path / "words.json").is_file() and (ws.path / "captions.srt").is_file()
+    assert (ws.path / "captions.vtt").is_file()
+    assert (ws.path / "captions.vtt").read_text(encoding="utf-8").startswith("WEBVTT")
     assert (ws.path / "project.json").is_file()
     assert len(res.words) == a.word_count
     assert [w.token_idx for w in res.words] == list(range(a.word_count))

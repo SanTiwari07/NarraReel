@@ -22,6 +22,7 @@ from ..captions.fonts import copy_fonts_for_job
 from ..captions.formats import get_format
 from ..captions.srt import build_srt
 from ..captions.styles import resolve_style
+from ..captions.vtt import build_vtt
 from ..engines.base import TTSEngine
 from ..engines.registry import get_engine
 from ..errors import NarraReelError, ScriptError
@@ -49,6 +50,7 @@ class MakeResult(BaseModel):
     audio_wav: Path
     audio_mp3: Path
     captions_srt: Path
+    captions_vtt: Path
     captions_ass: Path | None = None
     words_json: Path
     project_file: Path
@@ -188,6 +190,7 @@ def make_video(
     _stage(progress, "captions", 0.67, "Building captions")
     warnings: list[str] = []
     ws.file("captions.srt").write_text(build_srt(analysis, words), encoding="utf-8")
+    ws.file("captions.vtt").write_text(build_vtt(analysis, words), encoding="utf-8")
     ass_path: Path | None = None
     video: Path | None = None
     if fmt.is_video:
@@ -218,7 +221,8 @@ def make_video(
     _stage(progress, "done", 1.0, "Done")
     return MakeResult(
         folder=ws.path, video=video, audio_wav=ws.file("voice.wav"), audio_mp3=ws.file("voice.mp3"),
-        captions_srt=ws.file("captions.srt"), captions_ass=ass_path, words_json=ws.file("words.json"),
+        captions_srt=ws.file("captions.srt"), captions_vtt=ws.file("captions.vtt"),
+        captions_ass=ass_path, words_json=ws.file("words.json"),
         project_file=project_file, duration=duration, target_seconds=project.duration.target_seconds,
         target_met=target_met, note=note, warnings=warnings,
     )  # fmt: skip

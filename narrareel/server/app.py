@@ -64,7 +64,7 @@ MAX_FONT_BYTES = 10 * 1024 * 1024
 MAX_BACKGROUND_BYTES = 2 * 1024 * 1024 * 1024
 DOWNLOADABLE = {
     "output.mp4", "output.webm", "output.mov", "voice.mp3", "voice.wav", "captions.srt",
-    "captions.ass", "words.json", "project.narrareel.json",
+    "captions.vtt", "captions.ass", "words.json", "project.narrareel.json",
 }  # fmt: skip
 SAMPLE_TEXT = {
     "en": "Every great video starts with a simple idea.",

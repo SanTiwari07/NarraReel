@@ -136,7 +136,7 @@ def test_make_video_mp4_end_to_end(tmp_path):
     assert (video["width"], video["height"], video["r_frame_rate"]) == (1080, 1920, "30/1")
     assert float(info["format"]["duration"]) == pytest.approx(5.5, abs=0.3)
     assert res.target_met
-    for f in (res.audio_wav, res.audio_mp3, res.captions_srt, res.captions_ass, res.words_json,
+    for f in (res.audio_wav, res.audio_mp3, res.captions_srt, res.captions_vtt, res.captions_ass, res.words_json,
               res.project_file):
         assert f.is_file(), f
     assert (ws.path / "fonts" / "Montserrat-Black.ttf").is_file()

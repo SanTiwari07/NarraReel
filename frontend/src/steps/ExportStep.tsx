@@ -24,6 +24,7 @@ const OTHER_FILES: { key: string; label: string; note: string }[] = [
   { key: 'audio_mp3', label: 'Voiceover (MP3)', note: 'The narration on its own' },
   { key: 'audio_wav', label: 'Voiceover (WAV)', note: 'Best quality, for video editors' },
   { key: 'captions_srt', label: 'Subtitles (SRT)', note: 'For YouTube and most editors' },
+  { key: 'captions_vtt', label: 'Subtitles (WebVTT)', note: 'For video players on a website' },
   { key: 'captions_ass', label: 'Styled subtitles (ASS)', note: 'Keeps your caption style' },
   { key: 'words_json', label: 'Word timings (JSON)', note: 'When every word starts and ends' },
 ]
