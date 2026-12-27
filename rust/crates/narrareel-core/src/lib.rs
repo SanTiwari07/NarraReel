@@ -178,6 +178,24 @@ mod tests {
     }
 
     #[test]
+    fn webvtt_preserves_cue_boundaries_and_escapes_only_text() {
+        use crate::captions::build_vtt;
+
+        let a = analyze_script("Hello world");
+        let words = vec![
+            WordTiming { token_idx: 0, text: "नमस्ते, & <world>".into(), start: 0.25, end: 1.0, source: "estimated".into() },
+            WordTiming { token_idx: 1, text: "語".repeat(50), start: 2.0, end: 3.0, source: "estimated".into() },
+        ];
+        let srt = build_srt(&a, &words);
+        let vtt = build_vtt(&a, &words);
+        assert!(vtt.starts_with("WEBVTT\n\n1\n00:00:00.250 --> 00:00:01.150\nनमस्ते, &amp; &lt;world&gt;\n"));
+        assert!(vtt.ends_with(&format!("00:00:03.150\n{}\n", words[1].text)));
+        assert!(srt.contains("नमस्ते, & <world>"));
+        let times = |s: &str| s.lines().filter(|l| l.contains(" --> ")).map(|l| l.replace(',', ".")).collect::<Vec<_>>();
+        assert_eq!(times(&vtt), times(&srt));
+    }
+
+    #[test]
     fn test_captions_colors_srt_validation_and_orphans() {
         assert_eq!(parse_hex("#FFE600").unwrap(), (255, 230, 0, 255));
         assert_eq!(ass_style_color("#FFE600").unwrap(), "&H0000E6FF");

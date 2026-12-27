@@ -139,7 +139,7 @@ enum Commands {
         yes: bool,
     },
 
-    /// Narrate a script: writes voice.mp3, voice.wav, words.json and captions.srt.
+    /// Narrate a script: writes voice.mp3, voice.wav, words.json, captions.srt and captions.vtt.
     Speak {
         /// Script file ('-' reads stdin)
         script: String,
@@ -1013,7 +1013,7 @@ fn run(cli: Cli) -> Result<i32> {
                 duration::format_duration(result.duration),
                 ws.path.display()
             );
-            for name in ["voice.mp3", "voice.wav", "words.json", "captions.srt"] {
+            for name in ["voice.mp3", "voice.wav", "words.json", "captions.srt", "captions.vtt"] {
                 println!("  {}", ws.file(name).display());
             }
             if let Some(ref note) = result.note {

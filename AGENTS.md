@@ -11,7 +11,7 @@ rust/                                   # Primary native runtime (Cargo workspac
 ├── Cargo.toml                          # Workspace manifest & shared crate versions
 └── crates/
     ├── narrareel-core/                 # Script analysis, conversational director, emotion refs,
-    │                                   # duration planner, WAV/DSP/room-tone/emphasis, ASS/SRT
+    │                                   # duration planner, WAV/DSP/room-tone/emphasis, ASS/SRT/WebVTT
     │                                   # captions, ttf-parser fonts, FFmpeg render, ML worker RPC
     ├── narrareel-server/               # Axum 0.8 + Tokio HTTP/SSE server, Range streaming, SPA
     └── narrareel-cli/                  # Clap 4.5 CLI (`narrareel`) + native stdio MCP server (`mcp.rs`)
@@ -37,7 +37,7 @@ scripts/                                # OpenAPI export, license gate, preset/f
 
 ### How Rust and Python Split the Work
 
-- **Runs natively in Rust (no Python startup):** `--version`, `doctor --fast`, `analyze`, `direct`, `styles`, `formats`, `fonts`, `preview`, `clean`, script/timing/ASS/SRT generation, WAV assembly, floor-matched room tone, `*word*` vocal emphasis, FFmpeg video rendering, HTTP/SSE job server (`serve`), and stdio MCP (`mcp`).
+- **Runs natively in Rust (no Python startup):** `--version`, `doctor --fast`, `analyze`, `direct`, `styles`, `formats`, `fonts`, `preview`, `clean`, script/timing/ASS/SRT/WebVTT generation, WAV assembly, floor-matched room tone, `*word*` vocal emphasis, FFmpeg video rendering, HTTP/SSE job server (`serve`), and stdio MCP (`mcp`).
 - **Runs in the persistent Python ML sidecar (`narrareel/engines/ml_worker.py`):** TTS synthesis (`edge`, `kokoro`, `chatterbox`, `chatterbox-turbo`, `qwen`, `ollama`), Whisper forced alignment, font preview PNG rendering, recording quality analysis/cloning/import/export, and model downloads (`prepare`).
 - **FD-1 stdout isolation:** `ml_worker.py` duplicates OS file descriptor `1` for framed JSON-RPC responses and redirects raw stdout to stderr so native C/CUDA/PyTorch logs can never corrupt the Rust ↔ Python IPC pipe.
 - **Python fallback:** `python -m narrareel ...` remains supported for PyPI installs, Google Colab, and environments without a Rust build.
@@ -57,7 +57,7 @@ Core domain logic, CLI commands, and HTTP routes exist in Rust (`rust/crates/*`)
 | Emotion reference lookup | `rust/crates/narrareel-core/src/emotion_refs.rs` | `narrareel/script/emotion_refs.py` |
 | Duration planner | `rust/crates/narrareel-core/src/duration.rs` | `narrareel/timing/duration.py` |
 | Audio / WAV / room tone / FFmpeg | `rust/crates/narrareel-core/src/audio.rs` | `narrareel/audio/process.py` |
-| Captions, fonts, ASS/SRT | `rust/crates/narrareel-core/src/captions.rs` | `narrareel/captions/` |
+| Captions, fonts, ASS/SRT/WebVTT | `rust/crates/narrareel-core/src/captions.rs` | `narrareel/captions/` |
 | Speak & render pipeline | `rust/crates/narrareel-core/src/pipeline.rs` | `narrareel/pipeline/` |
 | HTTP / SSE API server | `rust/crates/narrareel-server/src/lib.rs` | `narrareel/server/app.py` |
 | CLI entry point | `rust/crates/narrareel-cli/src/main.rs` | `narrareel/cli.py` |
@@ -144,7 +144,7 @@ Exposed tools:
 | `narrareel_analyze` | Word/sentence/paragraph counts, language hint, director tags, warnings, and duration plan |
 | `narrareel_direct` | Phrase-by-phrase conversational direction plan (moods, pauses, transitions, reactions, emphasis, emotion refs) |
 | `narrareel_list_presets` | Available caption styles, video formats, bundled fonts, and emotion references |
-| `narrareel_speak` | Synthesize narration (`voice.wav`, `voice.mp3`, `words.json`, `captions.srt`) with expressive/emotion-ref options |
+| `narrareel_speak` | Synthesize narration (`voice.wav`, `voice.mp3`, `words.json`, `captions.srt`, `captions.vtt`) with expressive/emotion-ref options |
 | `narrareel_make` | Full narrated + captioned video export from a `ProjectConfig` object |
 
 ### Safety Rules for Automation Agents Using NarraReel

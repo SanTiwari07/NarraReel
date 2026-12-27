@@ -88,7 +88,7 @@ your computer.</pre>
 
 **Native Rust runtime, built-in MCP server, and conversational emotion control — 100% free and local-first:**
 
-- **Native Rust CLI, Core & Axum Web Server (`rust/`):** Script analysis, conversational direction, duration planning, pure-Rust WAV/DSP assembly, `ttf-parser` font scanning, ASS/SRT caption generation, FFmpeg orchestration, and the HTTP/SSE web server now compile into a single **6.4 MB** native binary (`narrareel`). Heavy TTS/alignment models stay warm inside a persistent, FD-1-isolated Python ML sidecar (`narrareel/engines/ml_worker.py`), while pure-Python `python -m narrareel` remains supported as a fallback.
+- **Native Rust CLI, Core & Axum Web Server (`rust/`):** Script analysis, conversational direction, duration planning, pure-Rust WAV/DSP assembly, `ttf-parser` font scanning, ASS/SRT/WebVTT caption generation, FFmpeg orchestration, and the HTTP/SSE web server now compile into a single **6.4 MB** native binary (`narrareel`). Heavy TTS/alignment models stay warm inside a persistent, FD-1-isolated Python ML sidecar (`narrareel/engines/ml_worker.py`), while pure-Python `python -m narrareel` remains supported as a fallback.
 - **Built-in MCP server (`narrareel mcp`):** Connect Claude Code, Codex, Antigravity, Cursor, or any MCP `2024-11-05` host directly over stdio JSON-RPC 2.0 with six native tools (`narrareel_doctor`, `narrareel_analyze`, `narrareel_direct`, `narrareel_list_presets`, `narrareel_speak`, `narrareel_make`).
 - **Conversational Director & 22 expressive moods:** Expanded from 9 basic tags to **22 calibrated mood profiles** (`[reassurance]`, `[discovery]`, `[joy]`, `[nostalgia]`, `[amusement]`, `[relief]`, `[frustration]`, `[pride]`, `[wonder]`, `[apology]`, `[tender]`, `[urgent]`, `[dry]`, plus `[curious]`, `[suspense]`, `[excited]`, `[warm]`, `[whisper]`, `[calm]`, `[dramatic]`, `[sad]`, `[neutral]`), **9 verified Chatterbox Turbo reactions** (`[chuckle]`, `[laugh]`, `[sigh]`, `[gasp]`, `[cough]`, `[clear throat]`, `[groan]`, `[sniff]`, `[shush]`), `*word*` vocal focus lift, floor-matched ambient room tone (`-62` to `-52 dB` with 18 ms raised-cosine boundary fades), and the new `narrareel direct` phrase-by-phrase planner.
 - **Identity-preserving emotion transfer (`--emotion-ref`, `--emotion-strength`):** For Chatterbox and Chatterbox Turbo, disentangled dual-conditioning locks 100% of the speaker timbre (`S3Gen` + `VoiceEncoder`) to your authorized voice while blending expressive prosody from an emotion reference (see [research notes](docs/research/conversational-emotion-analysis.md)).
@@ -273,7 +273,7 @@ Released packages will include the built app already.
 | **1** | **Script** | Write, paste or drop a `.txt`/`.md`, or click **Try expressive demo**. Insert caption-clean `[mood]`, `[reaction]`, and `[pause]` cues straight from the toolbar while tracking live spoken word count, cue count, and estimated length. Pick a target length (15 s to 10 min, or type `6m`) with natural pause-first fitting. |
 | **2** | **Voice** | Ready-made voices (including Expressive `MultilingualNeural` options) or your own cloned voice. Open Voice Studio to switch between Qwen, Chatterbox, and Chatterbox Turbo, toggle Expressive pacing &amp; emotion cues, pick an emotion reference blend, and compare two takes side by side. |
 | **3** | **Captions** | Choose where you'll post it (Reels, YouTube, square, 4:5) and a caption style. Optionally change the font, colours, position and background (colour, picture, video loop or see-through). |
-| **4** | **Make video** | Check your choices and make it. You get MP4, or WebM / ProRes with transparency, plus the voiceover (MP3, WAV), subtitles (SRT, styled ASS), per-word timings (JSON) and a project file. Restyling later reuses the voiceover, so it's instant. |
+| **4** | **Make video** | Check your choices and make it. You get MP4, or WebM / ProRes with transparency, plus the voiceover (MP3, WAV), subtitles (SRT, WebVTT, styled ASS), per-word timings (JSON) and a project file. Restyling later reuses the voiceover, so it's instant. |
 
 > **What you see is what you export.** The caption preview uses the same renderer as the final video.
 
@@ -441,7 +441,7 @@ On Windows, set `command` to `...\\rust\\target\\release\\narrareel.exe` and `NA
 | `narrareel_analyze` | Counts words/sentences/paragraphs, detects language &amp; cues, and computes the duration plan |
 | `narrareel_direct` | Builds the phrase-by-phrase conversational plan (moods, pauses, transitions, reactions, emphasis, emotion refs) |
 | `narrareel_list_presets` | Lists caption styles, video formats, bundled fonts, and emotion references |
-| `narrareel_speak` | Synthesizes narration (`voice.wav`, `voice.mp3`, `words.json`, `captions.srt`) with expressive &amp; emotion-ref options |
+| `narrareel_speak` | Synthesizes narration (`voice.wav`, `voice.mp3`, `words.json`, `captions.srt`, `captions.vtt`) with expressive &amp; emotion-ref options |
 | `narrareel_make` | Renders a complete narrated &amp; captioned video from a `ProjectConfig` object |
 
 ### Give your agent a task
@@ -478,6 +478,7 @@ Review the plan before synthesis. For natural pacing without a duration target, 
 | `voice.wav` | Master narration for a video timeline or editor |
 | `words.json` | Word text, start and end in seconds, and timing source (`native`, `aligned` or `estimated`) |
 | `captions.srt` | Importable subtitles |
+| `captions.vtt` | WebVTT captions for HTML video players |
 | `voice.mp3` | Compact listening copy |
 
 For a captioned vertical video, run `narrareel make script.txt --voice chatterbox:my-voice --energy 0 --target 45s --format reels --style boxed -o ./temp/reel-01.mp4 --json`. To reuse the exact narration in another editor, import the WAV and timing files instead of synthesizing again.
@@ -525,9 +526,9 @@ flowchart LR
     B --> C["Warm Python ML Sidecar<br/>Edge · Kokoro · Ollama · Qwen · Chatterbox / Turbo"]
     C --> D["Rust DSP: Fit &amp; Polish<br/>pauses first, room tone, *word* lift"]
     D --> E["Word timings<br/>native, estimated or Whisper-aligned"]
-    E --> F["Rust ASS/SRT + ttf-parser"]
+    E --> F["Rust ASS/SRT/WebVTT + ttf-parser"]
     F --> G["ffmpeg + libass"]
-    G --> H["MP4 · WebM · ProRes<br/>+ MP3 · SRT · JSON"]
+    G --> H["MP4 · WebM · ProRes<br/>+ MP3 · SRT · WebVTT · JSON"]
 ```
 
 Speaking by beat or sentence lets NarraReel measure every gap it can stretch, apply per-beat expressive direction, and land on the exact second without making the voice sound rushed.

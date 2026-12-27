@@ -1,6 +1,6 @@
 use crate::analyze::{analyze_script, is_combining_mark, synthesis_units, SynthUnit};
 use crate::audio::{self, SAMPLE_RATE};
-use crate::captions::{self, build_captions, build_srt};
+use crate::captions::{self, build_captions, build_srt, build_vtt};
 use crate::config;
 use crate::director;
 use crate::duration;
@@ -777,6 +777,7 @@ pub fn speak_analysis(
     audio::encode_mp3(&wav, &mp3, "192k")?;
     ws.write_json("words.json", &words)?;
     fs::write(ws.file("captions.srt"), build_srt(analysis, &words))?;
+    fs::write(ws.file("captions.vtt"), build_vtt(analysis, &words))?;
 
     let sentence_spans: Vec<(f64, f64)> = analysis
         .sentences
@@ -876,6 +877,7 @@ pub struct MakeResult {
     pub audio_wav: PathBuf,
     pub audio_mp3: PathBuf,
     pub captions_srt: PathBuf,
+    pub captions_vtt: PathBuf,
     pub captions_ass: Option<PathBuf>,
     pub words_json: PathBuf,
     pub project_file: PathBuf,
@@ -1087,6 +1089,8 @@ pub fn make_video(
     let mut warnings = Vec::new();
     let srt_path = ws.file("captions.srt");
     fs::write(&srt_path, build_srt(&analysis, &words))?;
+    let vtt_path = ws.file("captions.vtt");
+    fs::write(&vtt_path, build_vtt(&analysis, &words))?;
 
     let mut ass_path = None;
     let mut video_path = None;
@@ -1149,6 +1153,7 @@ pub fn make_video(
         audio_wav: ws.file("voice.wav"),
         audio_mp3: ws.file("voice.mp3"),
         captions_srt: srt_path,
+        captions_vtt: vtt_path,
         captions_ass: ass_path,
         words_json: ws.file("words.json"),
         project_file,

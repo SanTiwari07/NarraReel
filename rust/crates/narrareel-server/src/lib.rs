@@ -54,6 +54,7 @@ const DOWNLOADABLE: &[&str] = &[
     "voice.mp3",
     "voice.wav",
     "captions.srt",
+    "captions.vtt",
     "captions.ass",
     "words.json",
     "project.narrareel.json",
@@ -65,6 +66,7 @@ const RERENDER_FILES: &[&str] = &[
     "words.json",
     "project.json",
     "captions.srt",
+    "captions.vtt",
 ];
 
 fn sample_text_for_lang(lang: &str) -> &'static str {
@@ -717,6 +719,7 @@ fn result_summary(res: &MakeResult) -> Value {
     add(&mut files, "audio_wav", &res.audio_wav);
     add(&mut files, "audio_mp3", &res.audio_mp3);
     add(&mut files, "captions_srt", &res.captions_srt);
+    add(&mut files, "captions_vtt", &res.captions_vtt);
     if let Some(ref a) = res.captions_ass {
         add(&mut files, "captions_ass", a);
     }
@@ -2320,6 +2323,7 @@ async fn job_file_route(
         Some("mp3") => "audio/mpeg",
         Some("wav") => "audio/wav",
         Some("srt") => "application/x-subrip; charset=utf-8",
+        Some("vtt") => "text/vtt; charset=utf-8",
         Some("ass") => "text/plain; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         _ => "application/octet-stream",

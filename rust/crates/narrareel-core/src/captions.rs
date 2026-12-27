@@ -88,7 +88,7 @@ fn wrap_two_lines(text: &str) -> String {
     format!("{}\n{}", words[..best].join(" "), words[best..].join(" "))
 }
 
-pub fn build_srt(analysis: &ScriptAnalysis, words: &[WordTiming]) -> String {
+fn build_cues(analysis: &ScriptAnalysis, words: &[WordTiming]) -> Vec<(f64, f64, String)> {
     let mut cues: Vec<Vec<&WordTiming>> = Vec::new();
     let mut current: Vec<&WordTiming> = Vec::new();
     for w in words {
@@ -130,13 +130,28 @@ pub fn build_srt(analysis: &ScriptAnalysis, words: &[WordTiming]) -> String {
             .map(|w| w.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        blocks.push(format!(
-            "{}\n{} --> {}\n{}\n",
-            i + 1,
-            srt_time(start),
-            srt_time(end),
-            wrap_two_lines(&text)
-        ));
+        blocks.push((start, end, wrap_two_lines(&text)));
+    }
+    blocks
+}
+
+pub fn build_srt(analysis: &ScriptAnalysis, words: &[WordTiming]) -> String {
+    build_cues(analysis, words)
+        .into_iter()
+        .enumerate()
+        .map(|(i, (start, end, text))| {
+            format!("{}\n{} --> {}\n{text}\n", i + 1, srt_time(start), srt_time(end))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn build_vtt(analysis: &ScriptAnalysis, words: &[WordTiming]) -> String {
+    let time = |seconds| srt_time(seconds).replace(',', ".");
+    let mut blocks = vec!["WEBVTT\n".to_string()];
+    for (i, (start, end, text)) in build_cues(analysis, words).into_iter().enumerate() {
+        let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        blocks.push(format!("{}\n{} --> {}\n{escaped}\n", i + 1, time(start), time(end)));
     }
     blocks.join("\n")
 }

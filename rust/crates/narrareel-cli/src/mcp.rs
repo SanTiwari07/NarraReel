@@ -74,7 +74,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "narrareel_speak",
-            "description": "Synthesize narration audio (voice.wav, voice.mp3, words.json, captions.srt) with optional expressive mode and emotion reference transfer.",
+            "description": "Synthesize narration audio (voice.wav, voice.mp3, words.json, captions.srt, captions.vtt) with optional expressive mode and emotion reference transfer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -301,6 +301,7 @@ fn call_tool(name: &str, args: &Value, backend: &SpeechBackend) -> Result<Value>
                 "audio_wav": res.audio_wav,
                 "audio_mp3": res.audio_mp3,
                 "captions_srt": ws.file("captions.srt"),
+                "captions_vtt": ws.file("captions.vtt"),
                 "words_json": ws.file("words.json"),
                 "duration": res.duration,
                 "sample_rate": res.sample_rate,
