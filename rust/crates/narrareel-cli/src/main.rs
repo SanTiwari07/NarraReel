@@ -1,3 +1,5 @@
+mod mcp;
+
 use clap::{Parser, Subcommand};
 use narrareel_core::analyze::analyze_script;
 use narrareel_core::audio;
@@ -323,6 +325,8 @@ enum Commands {
         dry_run: bool,
     },
 
+    /// Run the native stdio JSON-RPC MCP server for AI agents.
+    Mcp,
 }
 
 fn read_script(path: &str) -> Result<String> {
@@ -1517,6 +1521,10 @@ fn run(cli: Cli) -> Result<i32> {
             Ok(0)
         }
 
+        Commands::Mcp => {
+            mcp::run_mcp_stdio()?;
+            Ok(0)
+        }
     }
 }
 
