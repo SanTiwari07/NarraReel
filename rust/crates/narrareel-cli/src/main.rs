@@ -47,6 +47,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Show NarraReel version and check FFmpeg, voice engines, disk space, GPU and data folder.
+    Doctor {
+        /// Machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+        /// Skip querying Python ML engines (instant check)
+        #[arg(long)]
+        fast: bool,
+    },
+
     /// List voices as <engine>:<voice> references you can pass to --voice.
     Voices {
         /// Filter by engine: edge, kokoro, ollama, chatterbox or qwen
@@ -135,6 +145,46 @@ fn emit_json<T: serde::Serialize>(val: &T) -> Result<()> {
     Ok(())
 }
 
+fn free_disk_gb(path: &Path) -> Option<f64> {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                lp_directory_name: *const u16,
+                lp_free_bytes_available_to_caller: *mut u64,
+                lp_total_number_of_bytes: *mut u64,
+                lp_total_number_of_free_bytes: *mut u64,
+            ) -> i32;
+        }
+        let target = if path.exists() {
+            path.to_path_buf()
+        } else {
+            path.ancestors()
+                .find(|a| a.exists())
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."))
+        };
+        let wide: Vec<u16> = OsStr::new(&target).encode_wide().chain([0]).collect();
+        let mut avail = 0u64;
+        let mut total = 0u64;
+        let mut free = 0u64;
+        let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+        if ok != 0 {
+            Some(avail as f64 / 1e9)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 fn run(cli: Cli) -> Result<i32> {
     if cli.verbose > 0 {
         let lvl = if cli.verbose == 1 { "INFO" } else { "DEBUG" };
@@ -142,6 +192,148 @@ fn run(cli: Cli) -> Result<i32> {
     }
 
     match cli.command {
+        Commands::Doctor { json: json_out, fast } => {
+            let mut checks: Vec<Value> = Vec::new();
+            let mut add = |name: &str, ok: Option<bool>, detail: String, core: bool| {
+                checks.push(json!({"name": name, "ok": ok, "detail": detail, "core": core}));
+            };
+
+            add(
+                "NarraReel",
+                Some(true),
+                format!("{} (Rust native)", narrareel_core::VERSION),
+                true,
+            );
+
+            let py_found = config::find_python();
+            if let Some(ref py) = py_found {
+                add("Python ML worker", Some(true), py.to_string_lossy().into_owned(), false);
+            } else {
+                add(
+                    "Python ML worker",
+                    None,
+                    "not found (set NARRAREEL_PYTHON or ./venv)".into(),
+                    false,
+                );
+            }
+
+            match audio::find_ffmpeg() {
+                Ok(ff) => {
+                    let ver = audio::ffmpeg_version().unwrap_or_else(|_| "unknown".into());
+                    add("ffmpeg", Some(true), format!("{} (version {ver})", ff.display()), true);
+                    match audio::find_ffprobe() {
+                        Ok(fp) => add("ffprobe", Some(true), fp.display().to_string(), true),
+                        Err(e) => add("ffprobe", Some(false), e.to_string(), true),
+                    }
+                    let libass = audio::has_libass();
+                    add(
+                        "libass (captions)",
+                        Some(libass),
+                        if libass {
+                            "available".into()
+                        } else {
+                            "missing - captions need an ffmpeg build with libass".into()
+                        },
+                        true,
+                    );
+                }
+                Err(e) => add("ffmpeg", Some(false), e.to_string(), true),
+            }
+
+            if !fast && py_found.is_some() {
+                let backend = SpeechBackend::new();
+                match backend.engines(&[]) {
+                    Ok(engines) => {
+                        for info in engines {
+                            let s = info.status;
+                            if s.available && !s.needs_download {
+                                add(
+                                    &info.display_name,
+                                    Some(true),
+                                    s.reason.unwrap_or_else(|| "ready".into()),
+                                    info.id == "edge",
+                                );
+                            } else if s.available {
+                                let mb = s.download_size_mb.unwrap_or(0);
+                                add(
+                                    &info.display_name,
+                                    None,
+                                    format!(
+                                        "{} (~{mb} MB)",
+                                        s.reason.unwrap_or_else(|| "download needed".into())
+                                    ),
+                                    false,
+                                );
+                            } else {
+                                add(
+                                    &info.display_name,
+                                    None,
+                                    s.reason.unwrap_or_else(|| "unavailable".into()),
+                                    false,
+                                );
+                            }
+                        }
+                        if let Ok((hdr, _)) =
+                            backend.call_op(json!({"op": "doctor_recommendation"}), None)
+                        {
+                            if let Some(d) = hdr.get("data") {
+                                let choice = d["choice"].as_str().unwrap_or("none");
+                                let reason = d["reason"].as_str().unwrap_or("");
+                                add(
+                                    "English personal voice",
+                                    None,
+                                    format!("{choice} · {reason}"),
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        add(
+                            "Voice engines",
+                            Some(false),
+                            format!("ML worker failed: {e}"),
+                            true,
+                        );
+                    }
+                }
+                backend.shutdown();
+            }
+
+            let data_dir = config::data_dir();
+            if let Some(free) = free_disk_gb(&data_dir) {
+                add("Disk space", Some(free > 2.0), format!("{free:.1} GB free"), true);
+            }
+            add("Data folder", Some(true), data_dir.display().to_string(), true);
+            let gpu_detail = if config::find_on_path("nvidia-smi").is_some() {
+                "NVIDIA GPU found"
+            } else {
+                "none detected (CPU only)"
+            };
+            add("GPU", None, gpu_detail.into(), false);
+
+            if json_out {
+                emit_json(&checks)?;
+            } else {
+                for c in &checks {
+                    let mark = match c["ok"].as_bool() {
+                        Some(true) => "OK  ",
+                        Some(false) => "FAIL",
+                        None => "info",
+                    };
+                    println!(
+                        "[{mark}] {}: {}",
+                        c["name"].as_str().unwrap_or(""),
+                        c["detail"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            let failed = checks
+                .iter()
+                .any(|c| c["ok"].as_bool() == Some(false) && c["core"].as_bool() == Some(true));
+            Ok(if failed { 1 } else { 0 })
+        }
+
         Commands::Voices {
             engine,
             lang,
