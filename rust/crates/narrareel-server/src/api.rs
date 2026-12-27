@@ -45,6 +45,8 @@ pub const MAX_FONT_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_CLONE_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_IMPORT_ZIP_BYTES: usize = 60 * 1024 * 1024;
 pub const MAX_BACKGROUND_BYTES: usize = 2 * 1024 * 1024 * 1024;
+const MAX_FINISHED_JOBS_IN_MEM: usize = 100;
+
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
@@ -153,6 +155,435 @@ where
             )),
         }
     }
+}
+
+// ------------------------------------------------------------------ Job & Task Runner
+
+struct JobRecord {
+    id: String,
+    kind: String,
+    status: String, // queued | running | done | failed | cancelled
+    events: Vec<ProgressEvent>,
+    error: Option<String>,
+    result: Option<Value>,
+    created: f64,
+    cancel: Arc<AtomicBool>,
+    workspace: Option<Workspace>,
+    notify: Arc<Notify>,
+}
+
+impl JobRecord {
+    fn finished(&self) -> bool {
+        matches!(self.status.as_str(), "done" | "failed" | "cancelled")
+    }
+
+    fn public(&self) -> Value {
+        let last = self.events.last();
+        json!({
+            "id": self.id,
+            "kind": self.kind,
+            "status": self.status,
+            "error": self.error,
+            "fraction": last.map(|e| e.fraction).unwrap_or(0.0),
+            "message": last.map(|e| e.message.as_str()).unwrap_or(""),
+            "stage": last.map(|e| e.stage.as_str()),
+            "result": self.result,
+            "created": self.created,
+        })
+    }
+
+}
+
+pub(crate) type JobHandle = Arc<Mutex<JobRecord>>;
+
+type TaskFn = Box<
+    dyn FnOnce(&SpeechBackend, &(dyn Fn(ProgressEvent) + Sync), &Arc<AtomicBool>) -> narrareel_core::error::Result<Value>
+        + Send,
+>;
+
+enum QueueItem {
+    Video {
+        handle: JobHandle,
+        project: Box<ProjectConfig>,
+        ws: Workspace,
+        reuse_audio: bool,
+    },
+    Task {
+        handle: JobHandle,
+        func: TaskFn,
+    },
+}
+
+pub struct JobRunner {
+    jobs_base: Option<PathBuf>,
+    jobs: Arc<Mutex<HashMap<String, JobHandle>>>,
+    tx: Mutex<Option<mpsc::Sender<QueueItem>>>,
+    worker_thread: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl JobRunner {
+    pub fn new(jobs_base: Option<PathBuf>, backend: Arc<SpeechBackend>) -> Self {
+        let (tx, rx) = mpsc::channel::<QueueItem>();
+        let jobs: Arc<Mutex<HashMap<String, JobHandle>>> = Arc::new(Mutex::new(HashMap::new()));
+        let jobs_for_evict = Arc::clone(&jobs);
+
+        let handle = thread::Builder::new()
+            .name("narrareel-jobs".to_string())
+            .spawn(move || {
+                while let Ok(item) = rx.recv() {
+                    let job_handle = match &item {
+                        QueueItem::Video { handle, .. } | QueueItem::Task { handle, .. } => {
+                            Arc::clone(handle)
+                        }
+                    };
+                    let cancel_flag = {
+                        let Ok(mut rec) = job_handle.lock() else {
+                            continue;
+                        };
+                        if rec.cancel.load(Ordering::Relaxed) {
+                            finish_job(
+                                &mut rec,
+                                "cancelled",
+                                Some("Cancelled before it started.".into()),
+                                None,
+                            );
+                            continue;
+                        }
+                        rec.status = "running".to_string();
+                        rec.persist();
+                        rec.notify.notify_waiters();
+                        Arc::clone(&rec.cancel)
+                    };
+
+                    let handle_for_cb = Arc::clone(&job_handle);
+                    let progress_cb = move |ev: ProgressEvent| {
+                        if let Ok(mut rec) = handle_for_cb.lock() {
+                            rec.events.push(ev);
+                            rec.notify.notify_waiters();
+                        }
+                    };
+
+                    // Catch panics so a single job crash NEVER kills the worker thread or hangs SSE.
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
+                        QueueItem::Video {
+                            project,
+                            ws,
+                            reuse_audio,
+                            ..
+                        } => pipeline::make_video(
+                            &project,
+                            &ws,
+                            &backend,
+                            Some(&progress_cb),
+                            Some(&cancel_flag),
+                            reuse_audio,
+                        )
+                        .map(|r| result_summary(&r)),
+                        QueueItem::Task { func, .. } => func(&backend, &progress_cb, &cancel_flag),
+                    }));
+
+                    if let Ok(mut rec) = job_handle.lock() {
+                        match outcome {
+                            Ok(Ok(summary)) => finish_job(&mut rec, "done", None, Some(summary)),
+                            Ok(Err(NarraReelError::Cancelled)) => {
+                                finish_job(&mut rec, "cancelled", Some("Cancelled.".into()), None);
+                            }
+                            Ok(Err(err)) => {
+                                finish_job(&mut rec, "failed", Some(err.to_string()), None);
+                            }
+                            Err(payload) => {
+                                let msg = payload
+                                    .downcast_ref::<&str>()
+                                    .copied()
+                                    .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+                                    .unwrap_or("internal panic");
+                                finish_job(
+                                    &mut rec,
+                                    "failed",
+                                    Some(format!("Unexpected error: {msg}")),
+                                    None,
+                                );
+                            }
+                        }
+                    }
+
+                    evict_old_finished_jobs(&jobs_for_evict);
+                }
+            })
+            .expect("spawn job worker thread");
+
+        Self {
+            jobs_base,
+            jobs,
+            tx: Mutex::new(Some(tx)),
+            worker_thread: Mutex::new(Some(handle)),
+        }
+    }
+
+    pub fn submit_video(&self, project: ProjectConfig, reuse_from: Option<&str>) -> ApiResult<String> {
+        // Validate reuse_from and queue availability BEFORE creating a workspace directory.
+        let src_dir = if let Some(prev_id) = reuse_from {
+            let src = self.workspace_for(prev_id).ok_or_else(|| {
+                ApiError::from(NarraReelError::Script(
+                    "The narration of that video is no longer available. Generate it again.".into(),
+                ))
+            })?;
+            if !src.join("voice.wav").is_file() {
+                return Err(ApiError::from(NarraReelError::Script(
+                    "The narration of that video is no longer available. Generate it again.".into(),
+                )));
+            }
+            Some(src)
+        } else {
+            None
+        };
+
+        let tx_guard = self.tx.lock().map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ServerError",
+                "Job queue lock error.",
+            )
+        })?;
+        let Some(ref sender) = *tx_guard else {
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ServerError",
+                "Server is shutting down.",
+            ));
+        };
+
+        let ws = Workspace::create(self.jobs_base.clone())?;
+        let setup_res = (|| -> std::io::Result<bool> {
+            let mut reuse_audio = false;
+            if let Some(ref src) = src_dir {
+                for name in RERENDER_FILES {
+                    let src_f = src.join(name);
+                    if src_f.is_file() {
+                        fs::copy(&src_f, ws.file(name))?;
+                    }
+                }
+                reuse_audio = true;
+            }
+            ws.write_json("project.input.json", &project)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            Ok(reuse_audio)
+        })();
+        let reuse_audio = match setup_res {
+            Ok(flag) => flag,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&ws.path);
+                return Err(ApiError::from(NarraReelError::Io(err)));
+            }
+        };
+
+        let id = ws.id();
+        let created = now_unix_secs();
+        let rec = JobRecord {
+            id: id.clone(),
+            kind: "video".to_string(),
+            status: "queued".to_string(),
+            events: Vec::new(),
+            error: None,
+            result: None,
+            created,
+            cancel: Arc::new(AtomicBool::new(false)),
+            workspace: Some(ws.clone()),
+            notify: Arc::new(Notify::new()),
+        };
+        rec.persist();
+        let handle = Arc::new(Mutex::new(rec));
+        if let Ok(mut map) = self.jobs.lock() {
+            map.insert(id.clone(), Arc::clone(&handle));
+        }
+        if sender
+            .send(QueueItem::Video {
+                handle,
+                project: Box::new(project),
+                ws: ws.clone(),
+                reuse_audio,
+            })
+            .is_err()
+        {
+            if let Ok(mut map) = self.jobs.lock() {
+                map.remove(&id);
+            }
+            let _ = fs::remove_dir_all(&ws.path);
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ServerError",
+                "Job worker stopped.",
+            ));
+        }
+        Ok(id)
+    }
+
+    pub fn submit_task(&self, kind: &str, func: TaskFn) -> ApiResult<String> {
+        let tx_guard = self.tx.lock().map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ServerError",
+                "Job queue lock error.",
+            )
+        })?;
+        let Some(ref sender) = *tx_guard else {
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ServerError",
+                "Server is shutting down.",
+            ));
+        };
+        let ms = (now_unix_secs() * 1000.0) as u64;
+        let nonce = &Uuid::new_v4().simple().to_string()[..4];
+        let id = format!("{kind}-{ms:x}-{nonce}");
+        let rec = JobRecord {
+            id: id.clone(),
+            kind: kind.to_string(),
+            status: "queued".to_string(),
+            events: Vec::new(),
+            error: None,
+            result: None,
+            created: now_unix_secs(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            workspace: None,
+            notify: Arc::new(Notify::new()),
+        };
+        let handle = Arc::new(Mutex::new(rec));
+        if let Ok(mut map) = self.jobs.lock() {
+            map.insert(id.clone(), Arc::clone(&handle));
+        }
+        if sender.send(QueueItem::Task { handle, func }).is_err() {
+            if let Ok(mut map) = self.jobs.lock() {
+                map.remove(&id);
+            }
+            return Err(ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ServerError",
+                "Job worker stopped.",
+            ));
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<JobHandle> {
+        self.jobs.lock().ok()?.get(id).cloned()
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(map) = self.jobs.lock() {
+            for h in map.values() {
+                if let Ok(rec) = h.lock() {
+                    if !rec.finished() {
+                        rec.cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        if let Ok(mut tx) = self.tx.lock() {
+            *tx = None;
+        }
+        if let Ok(mut guard) = self.worker_thread.lock() {
+            if let Some(handle) = guard.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+impl Drop for JobRunner {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn now_unix_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn evict_old_finished_jobs(jobs: &Arc<Mutex<HashMap<String, JobHandle>>>) {
+    let Ok(mut map) = jobs.lock() else {
+        return;
+    };
+    let mut finished: Vec<(String, f64)> = map
+        .iter()
+        .filter_map(|(id, h)| {
+            let rec = h.lock().ok()?;
+            if rec.finished() {
+                Some((id.clone(), rec.created))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if finished.len() <= MAX_FINISHED_JOBS_IN_MEM {
+        return;
+    }
+    finished.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let drop_n = finished.len() - MAX_FINISHED_JOBS_IN_MEM;
+    for (id, _) in finished.into_iter().take(drop_n) {
+        map.remove(&id);
+    }
+}
+
+fn finish_job(rec: &mut JobRecord, status: &str, error: Option<String>, result: Option<Value>) {
+    rec.status = status.to_string();
+    rec.error = error.clone();
+    if result.is_some() {
+        rec.result = result;
+    }
+    let stage = if status == "done" { "done" } else { "error" };
+    let frac = if status == "done" {
+        1.0
+    } else {
+        rec.events.last().map(|e| e.fraction).unwrap_or(0.0)
+    };
+    let msg = if status == "done" {
+        "Done".to_string()
+    } else {
+        error.unwrap_or_else(|| status.to_string())
+    };
+    let mut detail = HashMap::new();
+    detail.insert("status".to_string(), Value::String(status.to_string()));
+    rec.events.push(ProgressEvent {
+        stage: stage.to_string(),
+        fraction: frac,
+        message: msg,
+        detail,
+    });
+    rec.persist();
+    rec.notify.notify_waiters();
+}
+
+fn result_summary(res: &MakeResult) -> Value {
+    let mut files = serde_json::Map::new();
+    let add = |m: &mut serde_json::Map<String, Value>, k: &str, p: &Path| {
+        if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+            m.insert(k.to_string(), Value::String(name.to_string()));
+        }
+    };
+    if let Some(ref v) = res.video {
+        add(&mut files, "video", v);
+    }
+    add(&mut files, "audio_wav", &res.audio_wav);
+    add(&mut files, "audio_mp3", &res.audio_mp3);
+    add(&mut files, "captions_srt", &res.captions_srt);
+    if let Some(ref a) = res.captions_ass {
+        add(&mut files, "captions_ass", a);
+    }
+    add(&mut files, "words_json", &res.words_json);
+    add(&mut files, "project", &res.project_file);
+
+    json!({
+        "files": files,
+        "duration": res.duration,
+        "target_seconds": res.target_seconds,
+        "target_met": res.target_met,
+        "note": res.note,
+        "warnings": res.warnings,
+    })
 }
 
 // ------------------------------------------------------------------ App state & config
