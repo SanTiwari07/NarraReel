@@ -2582,3 +2582,291 @@ where
         })
         .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    async fn read_json(resp: Response) -> (StatusCode, Value) {
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, val)
+    }
+
+    #[tokio::test]
+    async fn invalid_project_settings_fail_before_rendering() {
+        let (app, state) = build_router(ServerOptions::default());
+        for project in [
+            json!({"script": "Hello", "format": "unknown"}),
+            json!({"script": "Hello", "voice": {
+                "engine": "kokoro", "voice_id": "af_heart", "emotion_ref": "invalid.wav"
+            }}),
+        ] {
+            for path in ["/api/project/validate", "/api/preview/frame", "/api/jobs", "/api/jobs/old/rerender"] {
+                let request = Request::post(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"project": project}).to_string()))
+                    .unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+            }
+        }
+        state.runner.shutdown();
+    }
+
+    #[tokio::test]
+    async fn test_health_analyze_plan_presets_auth_and_cors() {
+        let (app, state) = build_router(ServerOptions {
+            dev: true,
+            token: Some("secret123".into()),
+            ..Default::default()
+        });
+
+        // /api/health accessible without token
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (st, body) = read_json(resp).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body["auth_required"], json!(true));
+
+        // Dev CORS mirrors Authorization header (not wildcard *)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/api/analyze")
+                    .header("origin", "http://localhost:5173")
+                    .header("access-control-request-method", "POST")
+                    .header("access-control-request-headers", "authorization, content-type")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let allow_h = resp
+            .headers()
+            .get("access-control-allow-headers")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(allow_h.to_ascii_lowercase().contains("authorization"));
+
+        // /api/analyze blocked without token
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/analyze")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"text":"Hello world."}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Empty Bearer falls back to ?token=
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/analyze?token=secret123")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer ")
+                    .body(Body::from(r#"{"text":"[relief] Hello *world*."}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (st, body) = read_json(resp).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body["word_count"], json!(2));
+        assert_eq!(body["director_tags"], json!(1));
+
+        // Guided text keys match frontend (energetic, calm, hindi, consent)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/voices/guided-text?token=secret123")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (st, body) = read_json(resp).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(body.get("energetic").and_then(|v| v.as_str()).is_some());
+        assert!(body.get("calm").and_then(|v| v.as_str()).is_some());
+        assert!(body.get("hindi").and_then(|v| v.as_str()).is_some());
+        assert!(body["consent"].as_str().unwrap().contains("impersonate"));
+
+        // Malformed JSON returns structured JSON ValidationError (not plain text!)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/analyze?token=secret123")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"wrong": 1}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (st, body) = read_json(resp).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["type"], json!("ValidationError"));
+
+        // Unknown emotion_ref path rejected over HTTP
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/preview/voice?token=secret123")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"text":"Hi.","voice":{"engine":"chatterbox","voice_id":"test","emotion_ref":"C:\\Windows\\win.ini"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Non-GET to non-API returns 405
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/nonexistent-page")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+        state.runner.shutdown();
+    }
+
+    #[tokio::test]
+    async fn test_range_streaming_unicode_disposition_and_security_guards() {
+        let tmp = tempfile::tempdir().unwrap();
+        let job_dir = tmp.path().join("2026-12-27_120000_abcdef");
+        fs::create_dir_all(&job_dir).unwrap();
+        fs::write(job_dir.join("voice.mp3"), b"0123456789abcdefghij").unwrap();
+        fs::write(
+            job_dir.join("project.narrareel.json"),
+            r#"{"script":"नमस्ते दुनिया आज","format":"reels"}"#,
+        )
+        .unwrap();
+
+        let (app, state) = build_router(ServerOptions {
+            jobs_base: Some(tmp.path().to_path_buf()),
+            token: Some("   ".into()), // blank token normalizes to None!
+            ..Default::default()
+        });
+        assert!(state.token_digest.is_none());
+
+        // Range request returns 206 Partial Content
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/jobs/2026-12-27_120000_abcdef/files/voice.mp3?download=1")
+                    .header("range", "bytes=0-4")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        let disp = resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(disp.contains("attachment;"));
+        assert!(disp.contains("filename*=UTF-8''"));
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"01234");
+
+        // workspace_for(".") must be rejected!
+        assert!(state.runner.workspace_for(".").is_none());
+        assert!(state.runner.workspace_for("..").is_none());
+
+        // Non-loopback bind without token must fail!
+        for demo in [false, true] {
+            let opts = ServerOptions { demo, token: Some("  ".into()), ..Default::default() };
+            let err = serve("0.0.0.0", 0, opts).await.unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+
+        state.runner.shutdown();
+    }
+
+    #[tokio::test]
+    async fn test_demo_and_auth_ordering_and_task_sse() {
+        let (app, state) = build_router(ServerOptions {
+            demo: true,
+            token: Some("tok".into()),
+            ..Default::default()
+        });
+        // Auth checked BEFORE demo -> 401 Unauthorized (not 403 DemoLimit)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/voices/custom")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // With token in demo mode -> 403 DemoLimit
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/voices/custom?token=tok")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Task execution with catch_unwind survival
+        let panic_id = state
+            .runner
+            .submit_task("test", Box::new(|_, _, _| panic!("boom")))
+            .unwrap();
+        let ok_id = state
+            .runner
+            .submit_task("test", Box::new(|_, _, _| Ok(json!({"ok": true}))))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let panic_pub = state.runner.get(&panic_id).unwrap().lock().unwrap().public();
+        let ok_pub = state.runner.get(&ok_id).unwrap().lock().unwrap().public();
+        assert_eq!(panic_pub["status"], json!("failed"));
+        assert!(panic_pub["error"].as_str().unwrap().contains("boom"));
+        assert_eq!(ok_pub["status"], json!("done"));
+
+        state.runner.shutdown();
+    }
+}
