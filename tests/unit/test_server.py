@@ -162,7 +162,7 @@ def test_fonts_list_preview_upload(client):
 
 def test_presets_and_save_user_style(client):
     presets = client.get("/api/presets/styles").json()
-    assert len(presets) == 11 and "comic" in {s["id"] for s in presets}
+    assert len(presets) == 12 and {"comic", "paper"} <= {s["id"] for s in presets}
     assert {f["id"] for f in client.get("/api/presets/formats").json()} >= {"reels", "youtube"}
     r = client.post("/api/presets/styles", json={
         "name": "My Look", "preset": "boxed", "overrides": {"colors": {"text": "#00FF00"}}})

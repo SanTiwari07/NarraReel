@@ -1,6 +1,6 @@
 # Captions style guide
 
-NarraReel ships eleven caption presets. Each one is a JSON file in `narrareel/presets/styles/`, and every
+NarraReel ships twelve caption presets. Each one is a JSON file in `narrareel/presets/styles/`, and every
 value in it can be changed for a single run with `--set`. This page shows what each preset looks like, when it
 works well, and which tweaks are worth trying.
 
@@ -106,6 +106,15 @@ Make it bigger for small screens with `--set font.size=70`.
 Dark ink on a paper-coloured strip, with a red highlight that follows the voice. It has a quiet, editorial feel
 that suits stories, book and quote videos and documentary-style narration. Change the highlight with
 `--set colors.highlight=#0057FF`, or the paper with `--set colors.box=#FFFFFF`.
+
+### `paper`
+
+![Paper captions with dark ink on a warm off-white strip](assets/captions/paper.png)
+
+Dark ink in Inter Bold on an opaque, warm off-white strip, keeping the original case. Nothing is highlighted,
+and the text keeps a steady size with no bounce or fade, so it reads like ink on a strip of paper. Use it for
+tutorials, reading clips and calm explainers. Warm the paper further with `--set colors.box=#F1E4C8`, or use
+`--set font.id=roboto-condensed-bold` for narrower lines.
 
 ### `highlighter`
 

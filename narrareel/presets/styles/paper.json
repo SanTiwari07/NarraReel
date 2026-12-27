@@ -1,0 +1,41 @@
+{
+  "id": "paper",
+  "name": "Paper",
+  "version": 1,
+  "font": {
+    "id": "inter-bold",
+    "size": 60,
+    "uppercase": false,
+    "letter_spacing": 0
+  },
+  "colors": {
+    "text": "#2B2620",
+    "highlight": "#2B2620",
+    "outline": "#F6F0E4",
+    "shadow": "#00000000",
+    "box": "#F6F0E4"
+  },
+  "outline_width": 14,
+  "shadow_offset": 0,
+  "layout": {
+    "words_per_chunk": 7,
+    "max_lines": 2,
+    "position": "bottom",
+    "offset_y": 0
+  },
+  "highlight": {
+    "mode": "none",
+    "scale": 1.0,
+    "box": false,
+    "box_color": "#FF3B6B",
+    "box_padding": 14
+  },
+  "animation": {
+    "in": "none",
+    "duration_ms": 0
+  },
+  "emphasis": {
+    "enabled": false
+  },
+  "border_style": "box"
+}
