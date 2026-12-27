@@ -187,6 +187,88 @@ struct HealthResponse {
     demo: bool,
 }
 
+// ------------------------------------------------------------------ Auth, Demo & Helpers
+
+async fn auth_and_demo_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+
+    // Always run token authentication BEFORE demo checks (matches Starlette middleware order).
+    if let Some(ref expected) = state.token_digest {
+        if path.starts_with("/api/") && path != "/api/health" && method != Method::OPTIONS {
+            let from_header = req
+                .headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| {
+                    if s.len() >= 7 && s[..7].eq_ignore_ascii_case("bearer ") {
+                        let tok = s[7..].trim();
+                        if tok.is_empty() {
+                            None
+                        } else {
+                            Some(tok.to_string())
+                        }
+                    } else {
+                        None
+                    }
+                });
+            let from_query = req.uri().query().and_then(|q| {
+                q.split('&').find_map(|pair| {
+                    let (k, v) = pair.split_once('=')?;
+                    if k == "token" && !v.is_empty() {
+                        Some(percent_decode(v))
+                    } else {
+                        None
+                    }
+                })
+            });
+            let supplied = from_header.or(from_query);
+            let ok = supplied
+                .as_deref()
+                .map(|s| bool::from(Sha256::digest(s.as_bytes())[..].ct_eq(expected)))
+                .unwrap_or(false);
+            if !ok {
+                return ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "Unauthorized",
+                    "A valid access token is required.",
+                )
+                .into_response();
+            }
+        }
+    }
+
+    next.run(req).await
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 // ------------------------------------------------------------------ System, Engines & Storage routes
 
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {

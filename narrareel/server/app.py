@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
 import mimetypes
@@ -158,15 +159,19 @@ def create_app(
                 )
             return await call_next(request)
 
+    token = (token or "").strip() or None
     if token:
+        expected_digest = hashlib.sha256(token.encode()).digest()
 
         @app.middleware("http")
         async def require_token(request: Request, call_next):
             if request.url.path.startswith("/api/") and request.url.path != "/api/health":
                 header = request.headers.get("authorization", "")
-                supplied = header[7:] if header.lower().startswith("bearer ") else None
+                supplied = header[7:].strip() if header.lower().startswith("bearer ") else None
                 supplied = supplied or request.query_params.get("token")
-                if supplied != token:
+                if not supplied or not hmac.compare_digest(
+                    hashlib.sha256(supplied.encode()).digest(), expected_digest
+                ):
                     return _error("A valid access token is required.", 401, "Unauthorized")
             return await call_next(request)
 
