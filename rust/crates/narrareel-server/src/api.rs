@@ -1,0 +1,122 @@
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path as AxumPath, Request, State};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use narrareel_core::analyze::{analyze_script, spoken_char_count};
+use narrareel_core::audio;
+use narrareel_core::captions;
+use narrareel_core::config;
+use narrareel_core::duration;
+use narrareel_core::emotion_refs;
+use narrareel_core::error::NarraReelError;
+use narrareel_core::models::{
+    DurationEstimate, DurationPlan, ProgressEvent, ProjectConfig, ScriptWarning, VoiceSelection,
+};
+use narrareel_core::pipeline::{self, MakeResult, Workspace};
+use narrareel_core::voices;
+use narrareel_core::worker::SpeechBackend;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Notify;
+use tower::ServiceExt;
+use tower_http::cors::{AllowHeaders, AllowMethods, CorsLayer};
+use tower_http::services::{ServeDir, ServeFile};
+use uuid::Uuid;
+
+pub const DEMO_MAX_WORDS: usize = 350;
+pub const MAX_FONT_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_CLONE_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_IMPORT_ZIP_BYTES: usize = 60 * 1024 * 1024;
+pub const MAX_BACKGROUND_BYTES: usize = 2 * 1024 * 1024 * 1024;
+// ------------------------------------------------------------------ App state & config
+
+#[derive(Clone, Default)]
+pub struct ServerOptions {
+    pub dev: bool,
+    pub demo: bool,
+    pub token: Option<String>,
+    pub static_dir: Option<PathBuf>,
+    pub jobs_base: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub backend: Arc<SpeechBackend>,
+    pub runner: Arc<JobRunner>,
+    pub demo: bool,
+    token_digest: Option<[u8; 32]>,
+    pub static_dir: PathBuf,
+    private_engines: HashSet<&'static str>,
+}
+
+// ------------------------------------------------------------------ SPA static fallback
+
+async fn spa_fallback(State(state): State<AppState>, req: Request) -> Response {
+    let path = req.uri().path().to_string();
+    if path.starts_with("/api/") || path == "/api" {
+        return ApiError::not_found("Unknown API route.").into_response();
+    }
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        return ApiError::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "HTTPError",
+            "Method Not Allowed",
+        )
+        .into_response();
+    }
+    let index = state.static_dir.join("index.html");
+    if !index.is_file() {
+        return Json(json!({
+            "message": "NarraReel API is running, but the web app is not built.",
+            "hint": "Run `npm ci` and `npm run build:wheel` in frontend/, then restart NarraReel.",
+        }))
+        .into_response();
+    }
+    let rel = path.trim_start_matches('/');
+    if !rel.is_empty() && !rel.contains("..") {
+        let cand = state.static_dir.join(rel);
+        if cand.is_file() && config::is_subpath(&cand, &state.static_dir) {
+            let mime = guess_static_mime(&cand);
+            return serve_file_with_range(&cand, mime, req, None)
+                .await
+                .unwrap_or_else(|e| e.into_response());
+        }
+    }
+    serve_file_with_range(&index, "text/html; charset=utf-8", req, None)
+        .await
+        .unwrap_or_else(|e| e.into_response())
+}
+
+fn guess_static_mime(p: &Path) -> &'static str {
+    match p.extension().and_then(|s| s.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
