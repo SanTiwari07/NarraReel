@@ -476,6 +476,61 @@ pub fn is_loopback_host(host: &str) -> bool {
     matches!(bare, "127.0.0.1" | "localhost" | "::1")
 }
 
+pub fn build_router(opts: ServerOptions) -> (Router, AppState) {
+    let backend = Arc::new(SpeechBackend::new());
+    let runner = Arc::new(JobRunner::new(opts.jobs_base.clone(), Arc::clone(&backend)));
+    let static_dir = opts.static_dir.unwrap_or_else(config::static_ui_dir);
+    let private_engines: HashSet<&'static str> = if opts.demo {
+        ["chatterbox", "qwen", "ollama"].into_iter().collect()
+    } else {
+        HashSet::new()
+    };
+    let clean_token = opts
+        .token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+
+    let state = AppState {
+        backend,
+        runner,
+        demo: opts.demo,
+        token_digest: clean_token.map(|t| Sha256::digest(t.as_bytes()).into()),
+        static_dir: static_dir.clone(),
+        private_engines,
+    };
+
+    let mut router = Router::new()
+        // System & storage
+        .route("/api/health", get(health))
+        .route("/api/engines", get(list_engines))
+        .route("/api/engines/{engine_id}/prepare", post(prepare_engine_route))
+        .route("/api/engines/{engine_id}/install", post(install_engine_route))
+        ;
+    let assets_dir = static_dir.join("assets");
+    if assets_dir.is_dir() {
+        router = router.nest_service("/assets", ServeDir::new(assets_dir));
+    }
+    router = router
+        .fallback(spa_fallback)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_and_demo_middleware,
+        ));
+
+    if opts.dev {
+        let cors = CorsLayer::new()
+            .allow_origin([
+                HeaderValue::from_static("http://localhost:5173"),
+                HeaderValue::from_static("http://127.0.0.1:5173"),
+            ])
+            .allow_methods(AllowMethods::mirror_request())
+            .allow_headers(AllowHeaders::mirror_request());
+        router = router.layer(cors);
+    }
+
+    (router.with_state(state.clone()), state)
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
