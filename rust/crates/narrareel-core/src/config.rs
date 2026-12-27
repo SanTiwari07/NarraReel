@@ -6,6 +6,72 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 8765;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    pub ffmpeg: Option<String>,
+    pub ffprobe: Option<String>,
+    pub device: String,
+    pub host: String,
+    pub port: u16,
+    pub token: Option<String>,
+    pub keep_jobs: usize,
+    pub loudness_lufs: f64,
+    pub ollama_host: String,
+    pub ollama_model: String,
+    pub ollama_voice: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ffmpeg: None,
+            ffprobe: None,
+            device: "auto".to_string(),
+            host: DEFAULT_HOST.to_string(),
+            port: DEFAULT_PORT,
+            token: None,
+            keep_jobs: 20,
+            loudness_lufs: -14.0,
+            ollama_host: "http://localhost:11434".to_string(),
+            ollama_model: "phonon".to_string(),
+            ollama_voice: "default".to_string(),
+        }
+    }
+}
+
+pub fn user_home() -> PathBuf {
+    if let Ok(h) = env::var("USERPROFILE") {
+        if !h.is_empty() {
+            return PathBuf::from(h);
+        }
+    }
+    if let Ok(h) = env::var("HOME") {
+        if !h.is_empty() {
+            return PathBuf::from(h);
+        }
+    }
+    PathBuf::from(".")
+}
+
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return user_home().join(rest);
+    }
+    if raw == "~" {
+        return user_home();
+    }
+    PathBuf::from(raw)
+}
+
+pub fn home_dir() -> PathBuf {
+    if let Ok(v) = env::var("NARRAREEL_HOME") {
+        if !v.trim().is_empty() {
+            return expand_tilde(v.trim());
+        }
+    }
+    user_home().join(".narrareel")
+}
+
 /// Locate the repository / package root containing `narrareel/presets` and `narrareel/assets`.
 pub fn repo_root() -> PathBuf {
     if let Ok(v) = env::var("NARRAREEL_ROOT") {
@@ -45,4 +111,88 @@ pub fn assets_dir() -> PathBuf {
 
 pub fn static_ui_dir() -> PathBuf {
     package_dir().join("server").join("static")
+}
+
+pub fn load_settings() -> Settings {
+    let mut s = Settings::default();
+    let cfg_path = home_dir().join("config.toml");
+    let tbl: toml::Table = fs::read_to_string(cfg_path)
+        .ok()
+        .and_then(|raw| toml::from_str(&raw).ok())
+        .unwrap_or_default();
+
+    let pick_str = |env_key: &str, toml_key: &str| -> Option<String> {
+        if let Ok(v) = env::var(env_key) {
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+        tbl.get(toml_key)
+            .and_then(|v| v.as_str().map(|x| x.to_string()))
+    };
+
+    if let Some(v) = pick_str("NARRAREEL_FFMPEG", "ffmpeg") {
+        s.ffmpeg = Some(v);
+    }
+    if let Some(v) = pick_str("NARRAREEL_FFPROBE", "ffprobe") {
+        s.ffprobe = Some(v);
+    }
+    if let Some(v) = pick_str("NARRAREEL_DEVICE", "device") {
+        s.device = v;
+    }
+    if let Some(v) = pick_str("NARRAREEL_HOST", "host") {
+        s.host = v;
+    }
+    let env_non_empty = |k: &str| env::var(k).ok().filter(|v| !v.is_empty());
+
+    if let Some(v) = env_non_empty("NARRAREEL_PORT") {
+        if let Ok(p) = v.parse::<u16>() {
+            if p >= 1 {
+                s.port = p;
+            }
+        }
+    } else if let Some(p) = tbl.get("port").and_then(|v| v.as_integer()) {
+        if (1..=65535).contains(&p) {
+            s.port = p as u16;
+        }
+    }
+    if let Some(v) = pick_str("NARRAREEL_TOKEN", "token") {
+        s.token = Some(v);
+    }
+    if let Some(v) = env_non_empty("NARRAREEL_KEEP_JOBS") {
+        if let Ok(k) = v.parse::<usize>() {
+            s.keep_jobs = k;
+        }
+    } else if let Some(k) = tbl.get("keep_jobs").and_then(|v| v.as_integer()) {
+        if k >= 0 {
+            s.keep_jobs = k as usize;
+        }
+    }
+    if let Some(v) = env_non_empty("NARRAREEL_LUFS") {
+        if let Ok(l) = v.parse::<f64>() {
+            if l.is_finite() {
+                s.loudness_lufs = l;
+            }
+        }
+    } else if let Some(l) = tbl
+        .get("loudness_lufs")
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+    {
+        if l.is_finite() {
+            s.loudness_lufs = l;
+        }
+    }
+    if let Some(v) = pick_str("NARRAREEL_OLLAMA_HOST", "ollama_host") {
+        s.ollama_host = v.trim().trim_end_matches('/').to_string();
+    }
+    if let Some(v) = pick_str("NARRAREEL_OLLAMA_MODEL", "ollama_model") {
+        s.ollama_model = v.trim().to_string();
+    }
+    if let Some(v) = pick_str("NARRAREEL_OLLAMA_VOICE", "ollama_voice") {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            s.ollama_voice = trimmed.to_string();
+        }
+    }
+    s
 }
