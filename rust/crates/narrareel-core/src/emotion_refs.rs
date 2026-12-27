@@ -236,6 +236,58 @@ pub fn resolve_emotion_reference_with_map(
     None
 }
 
+/// Select the highest dynamic-contrast contiguous speech window up to `max_sec`.
+pub fn select_prosody_window(samples: &[f32], sr: u32, max_sec: f64) -> Vec<f32> {
+    let max_n = ((max_sec * sr as f64).round() as usize).max(1);
+    if samples.len() <= max_n {
+        return samples.to_vec();
+    }
+    let frame = ((sr as f64 * 0.02) as usize).max(1);
+    let n_frames = samples.len() / frame;
+    if n_frames < 4 {
+        return samples[..max_n].to_vec();
+    }
+    let mut db = Vec::with_capacity(n_frames);
+    for f in 0..n_frames {
+        let slice = &samples[f * frame..(f + 1) * frame];
+        let sum_sq: f64 = slice.iter().map(|&x| (x as f64) * (x as f64)).sum();
+        let rms = (sum_sq / frame as f64).sqrt().max(1e-6);
+        db.push(20.0 * rms.log10());
+    }
+    let mut sorted = db.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let p90 = sorted[(sorted.len() * 90 / 100).min(sorted.len() - 1)];
+    let speech_thresh = p90 - 26.0;
+
+    let win_frames = (max_n / frame).max(1);
+    let step = (0.5 / 0.02) as usize;
+    let mut best_start = (samples.len() - max_n) / 2;
+    let mut best_score = -1.0_f64;
+
+    let mut f0 = 0usize;
+    while f0 + win_frames <= n_frames {
+        let seg = &db[f0..f0 + win_frames];
+        let active: Vec<f64> = seg.iter().copied().filter(|&v| v > speech_thresh).collect();
+        let speech_frac = active.len() as f64 / seg.len().max(1) as f64;
+        if speech_frac >= 0.45 && active.len() >= 10 {
+            let mean = active.iter().sum::<f64>() / active.len() as f64;
+            let var = active
+                .iter()
+                .map(|v| (v - mean) * (v - mean))
+                .sum::<f64>()
+                / active.len() as f64;
+            let score = var.sqrt() * (0.6 + 0.4 * speech_frac);
+            if score > best_score {
+                best_score = score;
+                best_start = f0 * frame;
+            }
+        }
+        f0 += step.max(1);
+    }
+    let end = (best_start + max_n).min(samples.len());
+    samples[best_start..end].to_vec()
+}
+
 pub fn validate_http_emotion_ref(emotion_ref: Option<&str>) -> crate::error::Result<()> {
     let Some(raw) = emotion_ref else {
         return Ok(());
