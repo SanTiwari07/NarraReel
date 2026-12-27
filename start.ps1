@@ -56,6 +56,26 @@ function Run([string]$exe, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { Fail "Command failed: $exe $($arguments -join ' ')" }
 }
 
+# A guided installation owns its model directory, Python worker and voice choice.
+# Do not create a second environment or rebuild with the online default.
+$guided = Join-Path $PSScriptRoot '.narrareel\setup.json'
+if (Test-Path -LiteralPath $guided -PathType Leaf) {
+    $setupPython = Join-Path $PSScriptRoot '.narrareel\venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $setupPython -PathType Leaf)) {
+        Fail 'The guided environment is missing. Run python scripts/setup_narrareel.py install --engine <your engine> again.'
+    }
+    $choice = Get-Content -Raw -LiteralPath $guided | ConvertFrom-Json
+    if ($BuildRust -or $Rebuild -or $Update) {
+        $runtime = if ($BuildRust -or $choice.native) { 'rust' } else { 'python' }
+        Run $setupPython @('scripts/setup_narrareel.py', 'install', '--engine', $choice.choice, '--runtime', $runtime)
+    }
+    $launch = @('scripts/setup_narrareel.py', 'start', '--port', "$Port")
+    if ($Python) { $launch += '--python' }
+    if ($NoBrowser) { $launch += '--no-browser' }
+    & $setupPython @launch
+    exit $LASTEXITCODE
+}
+
 # 1. Native Rust binary (optional build, preferred at runtime) -------------------------------
 $rustExe = Join-Path $PSScriptRoot 'rust\target\release\narrareel.exe'
 if ($BuildRust) {
