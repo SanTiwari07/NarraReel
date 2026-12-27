@@ -5,19 +5,6 @@ import re
 from pathlib import Path
 
 REPO = "SanTiwari07/NarraReel"
-PIP_SECTION = """## Install with pip
-
-You need Python 3.10 or newer and [FFmpeg](docs/install.md) with libass.
-
-```sh
-pip install "narrareel[server,offline]"
-narrareel serve --open
-```
-
-This installs the Python version of the editor and command line. The native app and MCP server
-come with the guided setup below.
-
-"""
 
 _MARKDOWN = re.compile(r"(?P<image>!?)(?P<label>\[[^\]\n]*\])\((?P<url>[^)\s]+)\)")
 _HTML = re.compile(r'(?P<attr>\b(?:src|href))="(?P<url>[^"]+)"')
@@ -35,8 +22,7 @@ def _absolute(url: str, ref: str, image: bool) -> str:
 
 
 def pypi_readme(text: str, ref: str) -> str:
-    """Point relative links at `ref` on GitHub and add pip instructions above the quick start."""
-    text = text.replace("## Quick start\n", PIP_SECTION + "## Quick start\n", 1)
+    """Point relative links and images at `ref` on GitHub."""
     text = _MARKDOWN.sub(
         lambda m: f"{m['image']}{m['label']}({_absolute(m['url'], ref, bool(m['image']))})", text
     )

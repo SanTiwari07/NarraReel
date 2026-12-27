@@ -23,6 +23,6 @@ def test_absolute_links_and_page_anchors_are_unchanged():
 
 def test_project_readme_has_pip_steps_and_no_relative_links():
     text = pypi_readme((ROOT / "README.md").read_text(encoding="utf-8"), "abc")
-    assert text.index("## Install with pip") < text.index("## Quick start")
+    assert 'pip install "narrareel[server,offline]"' in text
     urls = re.findall(r'\]\(([^)\s]+)\)|(?:src|href)="([^"]+)"', text)
     assert urls and all(re.match(r"https?://|#", a or b) for a, b in urls)

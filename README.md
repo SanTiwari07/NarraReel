@@ -1,40 +1,31 @@
 <p align="center">
-  <img src="docs/assets/narrareel-logo-800.png" width="76" alt="">
+  <img src="docs/assets/logo.png" width="72" alt="">
 </p>
 
 <h1 align="center">NarraReel</h1>
 
 <p align="center">
-  <strong>Turn a script into a narrated video with captions that follow every word.</strong><br>
-  Free and open source. Runs on your computer. No account required.
+  <strong>Write a script. Get a narrated video with captions that follow every word.</strong><br>
+  Free and open source. Runs on your own computer, with no account or subscription.
 </p>
 
 <p align="center">
-  <a href="#quick-start"><strong>Get started</strong></a> ·
-  <a href="https://youtu.be/9aqRHCLlM5k">Watch with sound</a> ·
-  <a href="https://github.com/SanTiwari07/NarraReel/releases/latest">What’s new</a>
+  <a href="https://github.com/SanTiwari07/NarraReel/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/SanTiwari07/NarraReel?display_name=release&label=release&color=faff69&labelColor=0a0a0a"></a>
+  <a href="https://pypi.org/project/narrareel/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/narrareel?label=pypi&color=faff69&labelColor=0a0a0a"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-faff69?labelColor=0a0a0a"></a>
 </p>
 
-<table align="center">
-  <tr>
-    <td width="390" valign="middle">
-      <h3>Start with your words</h3>
-      <p>Paste a story, tutorial or voiceover. Pick a length and hear how it fits before you export.</p>
-      <h3>Give it a voice</h3>
-      <p>Choose a narrator or record your own voice. Try a pause, a laugh or a little emphasis. Compare two takes side by side.</p>
-      <h3>Make it yours</h3>
-      <p>Choose a caption style, add your own background and export a Reel, Short or YouTube video. Change the look without recording again.</p>
-      <a href="docs/assets/demo-script.txt">Read the script behind this clip →</a>
-    </td>
-    <td align="center">
-      <a href="https://youtu.be/9aqRHCLlM5k"><img src="docs/assets/demo.gif" width="220" alt="A vertical NarraReel video highlighting words as the narrator speaks"></a>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/assets/demo.webp" width="100%" alt="Three vertical videos made with NarraReel: a train at sunset, a mountain sunrise and a rainy city. Each caption lights up word by word.">
+</p>
+
+<p align="center">
+  <sub>Three six-second videos made with NarraReel 2.2.1, each with its own voice and caption style. <a href="https://youtu.be/9aqRHCLlM5k">Watch a demo with sound</a></sub>
+</p>
 
 ## Quick start
 
-**Ask your assistant to set it up.** Copy this into ChatGPT, Claude or another assistant that can run commands on your computer.
+Paste this into Claude Code, Codex or any assistant that can run commands on your computer:
 
 ```text
 Install https://github.com/SanTiwari07/NarraReel on this computer.
@@ -44,47 +35,79 @@ where to install it. Set it up, test it and open the editor.
 Keep my scripts local unless I choose an online voice.
 ```
 
-The [guided setup](docs/assistant-setup.md) asks two questions. Allow **1–3 minutes** to answer them, plus time for downloads and the first build. If your assistant only has chat access, use the steps below.
+It checks your computer, asks two questions and [does the rest](docs/assistant-setup.md). Your part takes 1–3 minutes. Downloads take longer.
 
 <details>
-<summary><strong>Prefer to install it yourself?</strong></summary>
+<summary><strong>Install with pip, Docker or from source</strong></summary>
 
-[Download the project ZIP](https://github.com/SanTiwari07/NarraReel/archive/refs/heads/main.zip), extract it where you want to keep the app, and open a terminal in the folder containing this README.
+<br>
 
-You’ll need Python 3.12, Node.js 22.12 or newer with npm, and [FFmpeg](docs/install.md) with libass. Install [Rust](https://rustup.rs/) for the native app and MCP. Without Rust, the editor runs with Python.
+**pip** needs Python 3.10 or newer and [FFmpeg](docs/install.md).
+
+```sh
+pip install "narrareel[server,offline]"
+narrareel serve --open
+```
+
+**Docker** runs on 64-bit Intel and AMD computers. Open the link it prints.
+
+```sh
+docker run -p 127.0.0.1:8765:8765 -v narrareel-data:/data ghcr.io/santiwari07/narrareel:latest
+```
+
+**From source** gives you the faster native app and the MCP server. You need Python 3.12, Node.js 22.12 or newer, [FFmpeg](docs/install.md) and [Rust](https://rustup.rs/). [Download the ZIP](https://github.com/SanTiwari07/NarraReel/archive/refs/heads/main.zip), extract it and run these in that folder:
 
 ```sh
 python scripts/setup_narrareel.py install --engine kokoro
 python scripts/setup_narrareel.py start
 ```
 
-Use `python3` on macOS or Linux if needed. Next time, run just the second command. [More setup options](docs/assistant-setup.md) · [Troubleshooting](docs/troubleshooting.md)
+Stuck? See [troubleshooting](docs/troubleshooting.md).
 
 </details>
 
-## Try your first video
+## Script in, video out
 
-Choose **Start a new video**, paste these two lines and try the **Paper** caption style.
+<p align="center">
+  <img src="docs/assets/editor.webp" width="100%" alt="The NarraReel editor on the captions step, with video shapes, caption styles and a live preview of the finished frame">
+</p>
+
+1. **Write what to say.** Add a mood like `[curious]` or `[relief]`, or a `[pause 0.5s]`. The voice follows it and the captions leave it out.
+2. **Set the length.** Ask for exactly 30 seconds and the narration is timed to fit.
+3. **Pick a voice.** Use an offline narrator, an online one, or [your own voice](docs/voice-cloning.md).
+4. **Style it and export.** Make a Reel, Short, TikTok, YouTube video or square post. Change the look later and keep the same narration.
+
+Try it with this:
 
 ```text
 [curious] What if we missed the last train?
 [pause 0.5s] [relief] Then we heard the whistle.
 ```
 
-The cues guide the voice and stay out of the subtitles. Choose **Kokoro** for offline narration. **Microsoft Edge** sends your text to Microsoft. Only use a personal voice with the speaker’s permission.
+## Twelve caption styles
 
 <p align="center">
-  <img src="docs/assets/captions/paper.png" width="30%" alt="Paper with dark lettering on a warm strip">
-  <img src="docs/assets/captions/comic.png" width="30%" alt="Comic with a yellow word highlight">
-  <img src="docs/assets/captions/minimal.png" width="30%" alt="Minimal white captions">
-  <br><a href="docs/captions.md">Explore all 12 caption styles</a>
+  <a href="docs/captions.md"><img src="docs/assets/caption-styles.webp" width="100%" alt="All twelve caption styles: bold-pop, karaoke, neon, comic, paper, highlighter, one-word, boxed, keyword-emphasis, typewriter, minimal and subtitle-classic"></a>
 </p>
 
-<a id="local-speech-with-ollama"></a>
-<a id="ai-agents-and-automation"></a>
-<a id="mcp-server"></a>
-<a id="command-line"></a>
+Change the font, colors, size and position of any of them. See the [captions guide](docs/captions.md).
 
-**Explore** · [Your own voice](docs/voice-cloning.md) · [Ollama](docs/guide.md#local-speech-with-ollama) · [MCP](docs/guide.md#ai-agents-and-automation) · [Command line](docs/guide.md#command-line) · [Google Colab](https://colab.research.google.com/github/SanTiwari07/NarraReel/blob/main/notebooks/NarraReel_Colab.ipynb)
+<h2 id="ai-agents-and-automation">Let your assistant make the videos</h2>
 
-**Project** · [Contribute](CONTRIBUTING.md) · [Report a problem](https://github.com/SanTiwari07/NarraReel/issues/new/choose) · [MIT license](LICENSE) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
+NarraReel has a built-in MCP server. Once it's connected, you can ask Claude or another assistant for a finished video:
+
+> Turn these notes into a 30-second Reel with an offline voice and neon captions.
+
+[Connect your assistant](docs/guide.md#ai-agents-and-automation) or use the [command line](docs/guide.md#command-line).
+
+## Your words stay yours
+
+Offline voices, your own voice and video export all run on your computer. Microsoft Edge voices are the exception: they send your script to Microsoft, so choose **Kokoro** if you want to stay offline. Only clone a voice with the speaker's permission.
+
+## Learn more
+
+[Full guide](docs/guide.md) · [Your own voice](docs/voice-cloning.md) · [Ollama voices](docs/guide.md#local-speech-with-ollama) · [Google Colab](https://colab.research.google.com/github/SanTiwari07/NarraReel/blob/main/notebooks/NarraReel_Colab.ipynb) · [Report a problem](https://github.com/SanTiwari07/NarraReel/issues/new/choose)
+
+Want to help? Start with the [contributing guide](CONTRIBUTING.md). If NarraReel saves you an evening of editing, [give it a star](https://github.com/SanTiwari07/NarraReel) so other creators can find it.
+
+[MIT license](LICENSE) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
