@@ -1,14 +1,54 @@
 # Troubleshooting NarraReel
 
-Run these commands from the [NarraReel checkout](../README.md#quick-start) with your virtual environment
-active. If you used the Windows launcher, replace `python` with `.\venv\Scripts\python.exe`.
+Run these commands from the [NarraReel checkout](../README.md#quick-start). If you built the native Rust
+binary, use `./rust/target/release/narrareel` (Windows: `.\rust\target\release\narrareel.exe`). Otherwise,
+with your Python virtual environment active, use `python -m narrareel` (Windows launcher: `.\venv\Scripts\python.exe -m narrareel`).
 
 ```sh
-python -m narrareel doctor
+narrareel doctor --fast        # instant Rust + FFmpeg/libass check
+narrareel doctor               # full check including Python ML voice engines
 ```
 
-Check the Python and ffmpeg paths first. A `[FAIL]` row needs attention. An `[info]` row for an optional
-voice engine only matters if you plan to use it.
+Check the runtime, Python worker, and ffmpeg paths first. A `[FAIL]` row needs attention. An `[info]` row
+for an optional voice engine only matters if you plan to use it.
+
+## Rust binary or Python ML sidecar issues
+
+> `Python ML worker failed` or `Could not locate a Python interpreter`
+
+The native Rust binary runs analysis, direction, captions, DSP, and FFmpeg directly, and launches
+`narrareel/engines/ml_worker.py` in your Python environment for TTS engines and Whisper alignment.
+
+1. **Point Rust at your virtual environment** if it is not named `venv` or `.venv` in the checkout root:
+
+   **PowerShell**
+
+   ```powershell
+   $env:NARRAREEL_PYTHON = "C:\path\to\NarraReel\venv\Scripts\python.exe"
+   ```
+
+   The native Windows launcher also uses this setting. When both `venv` and `.venv` exist,
+   choose the interpreter with the voice engine you need. Without an override, `venv` takes priority.
+
+   **macOS or Linux**
+
+   ```sh
+   export NARRAREEL_PYTHON=/path/to/NarraReel/.venv/bin/python
+   ```
+
+2. **Moved the `narrareel` binary outside the repository?** Set `NARRAREEL_ROOT` to the checkout folder containing `narrareel/presets` and `narrareel/assets`:
+
+   ```sh
+   export NARRAREEL_ROOT=/path/to/NarraReel
+   ```
+
+3. **Need to build or rebuild the Rust binary?** Run `.\start.ps1 -BuildRust` on Windows, or:
+
+   ```sh
+   cargo build --release --manifest-path rust/Cargo.toml
+   ```
+
+   To bypass Rust temporarily and use the Python server instead, run `.\start.ps1 -Python` or `python -m narrareel serve`.
 
 ## Captions fail or ffmpeg is missing
 
@@ -46,7 +86,9 @@ Restart any running server from that same terminal to apply the change.
 
 > `The web server is not installed.`
 
-The active Python environment lacks the server packages. Install the server extra and start the app.
+You started the Python fallback server (`python -m narrareel serve` or `.\start.ps1 -Python`), and the active
+Python environment lacks the server packages. Either build and use the native Rust server (`.\start.ps1 -BuildRust`
+or `cargo build --release --manifest-path rust/Cargo.toml`), or install the Python server extra:
 
 ```sh
 python -m pip install -e ".[server]"

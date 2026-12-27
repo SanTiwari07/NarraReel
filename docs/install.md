@@ -104,6 +104,28 @@ export NARRAREEL_FFMPEG=/opt/ffmpeg/bin/ffmpeg
 
 If `ffprobe` is not on your `PATH`, NarraReel looks for it next to that file. Add the line to your shell profile to make it permanent.
 
+## Building the native Rust binary (recommended)
+
+NarraReel 2.2.0 ships a native Rust CLI, core pipeline, Axum web server, and built-in MCP server (`rust/`). Install the stable Rust toolchain via [rustup](https://rustup.rs/):
+
+```bash
+# macOS / Linux
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+# Windows PowerShell
+winget install Rustlang.Rustup
+```
+
+Build and verify the workspace from the repository root:
+
+```bash
+cargo test --manifest-path rust/Cargo.toml --workspace
+cargo build --release --manifest-path rust/Cargo.toml
+./rust/target/release/narrareel doctor --fast
+```
+
+The release binary is written to `rust/target/release/narrareel` (`rust\target\release\narrareel.exe` on Windows). If you move or symlink the binary outside the checkout, set `NARRAREEL_ROOT` to your checkout folder and `NARRAREEL_PYTHON` to the virtual environment Python that hosts your voice engines.
+
 ## Still stuck?
 
 Check the [setup troubleshooting guide](troubleshooting.md) for missing libass, port conflicts, offline
