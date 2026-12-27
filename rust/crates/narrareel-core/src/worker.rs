@@ -211,4 +211,62 @@ impl MlWorker {
         }
     }
 
+    pub fn align_available(&self) -> bool {
+        self.align_available
+    }
+
+    fn engines(&mut self, exclude: &[&str]) -> std::result::Result<Vec<EngineInfo>, RoundtripErr> {
+        let (header, _) = self.roundtrip(&json!({"op": "engines", "exclude": exclude}), None, None)?;
+        let val = header.get("engines").cloned().unwrap_or_else(|| json!([]));
+        serde_json::from_value(val).map_err(|e| RoundtripErr::App(NarraReelError::Json(e)))
+    }
+
+    fn voices(
+        &mut self,
+        engine: Option<&str>,
+        language: Option<&str>,
+        exclude: &[&str],
+    ) -> std::result::Result<Vec<VoiceInfo>, RoundtripErr> {
+        let (header, _) = self.roundtrip(
+            &json!({"op": "voices", "engine": engine, "language": language, "exclude": exclude}),
+            None,
+            None,
+        )?;
+        let val = header.get("voices").cloned().unwrap_or_else(|| json!([]));
+        serde_json::from_value(val).map_err(|e| RoundtripErr::App(NarraReelError::Json(e)))
+    }
+
+    fn voice_meta(
+        &mut self,
+        voice: &VoiceSelection,
+    ) -> std::result::Result<VoiceMeta, RoundtripErr> {
+        let (header, _) = self.roundtrip(&json!({"op": "voice_meta", "voice": voice}), None, None)?;
+        Ok(VoiceMeta {
+            native_speed: header
+                .get("native_speed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            engine_version: header
+                .get("engine_version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("1")
+                .to_string(),
+            voice_key: header
+                .get("voice_key")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&voice.voice_id)
+                .to_string(),
+            energy_control: header
+                .get("energy_control")
+                .and_then(|v| v.as_str())
+                .unwrap_or("none")
+                .to_string(),
+            language: header
+                .get("language")
+                .and_then(|v| v.as_str())
+                .unwrap_or("en")
+                .to_string(),
+        })
+    }
+
 }

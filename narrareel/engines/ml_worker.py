@@ -142,6 +142,65 @@ def main() -> None:
             send({"ok": True, "protocol": 1, "align_available": align_available})
             continue
 
+        if op == "engines":
+            try:
+                exclude = frozenset(req.get("exclude") or ())
+                infos = [e.model_dump() for e in registry.available_engines(exclude=exclude)]
+                send({"ok": True, "engines": infos})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "doctor_recommendation":
+            try:
+                from narrareel.engines.qwen import recommendation
+
+                ready = {
+                    e.id
+                    for e in registry.available_engines()
+                    if e.status.available and not e.status.needs_download
+                }
+                choice, reason = recommendation("en", "qwen" in ready, "chatterbox" in ready)
+                send({"ok": True, "data": {"choice": choice, "reason": reason}})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "voices":
+            try:
+                engine = req.get("engine")
+                language = req.get("language")
+                exclude = frozenset(req.get("exclude") or ())
+                found = [
+                    v.model_dump() | {"ref": v.ref}
+                    for v in registry.list_voices(engine, language, exclude=exclude)
+                ]
+                send({"ok": True, "voices": found})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "voice_meta":
+            try:
+                voice = VoiceSelection.model_validate(req["voice"])
+                eng = registry.get_engine(voice.engine)
+                _check_engine_ready(eng)
+                info = eng.get_voice(voice.voice_id)
+                lang = info.language if info else "en"
+                send(
+                    {
+                        "ok": True,
+                        "native_speed": bool(eng.supports_native_speed(voice)),
+                        "engine_version": eng.version,
+                        "voice_key": eng.cache_voice_key(voice),
+                        "energy_control": eng.capabilities.energy_control,
+                        "language": lang,
+                    }
+                )
+            except Exception as exc:
+                send_error(exc)
+            continue
+
         send({"ok": False, "error": f"Unknown op: {op!r}", "error_type": "ScriptError"})
 
 
