@@ -47,6 +47,26 @@ pub const MAX_IMPORT_ZIP_BYTES: usize = 60 * 1024 * 1024;
 pub const MAX_BACKGROUND_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_FINISHED_JOBS_IN_MEM: usize = 100;
 
+const DOWNLOADABLE: &[&str] = &[
+    "output.mp4",
+    "output.webm",
+    "output.mov",
+    "voice.mp3",
+    "voice.wav",
+    "captions.srt",
+    "captions.ass",
+    "words.json",
+    "project.narrareel.json",
+];
+
+const RERENDER_FILES: &[&str] = &[
+    "voice.wav",
+    "voice.mp3",
+    "words.json",
+    "project.json",
+    "captions.srt",
+];
+
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
@@ -744,6 +764,24 @@ struct RecentJobsQuery {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+struct FileDownloadQuery {
+    #[serde(default)]
+    download: Option<String>,
+}
+
+impl FileDownloadQuery {
+    fn is_download(&self) -> bool {
+        matches!(
+            self.download
+                .as_deref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .as_deref(),
+            Some("1" | "true" | "yes" | "on")
+        )
+    }
+}
+
 // ------------------------------------------------------------------ Auth, Demo & Helpers
 
 async fn auth_and_demo_middleware(
@@ -846,6 +884,60 @@ fn percent_decode(raw: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+fn rfc5987_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn content_disposition_attachment(filename: &str) -> HeaderValue {
+    let ascii: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && !c.is_ascii_control() && !matches!(c, '"' | '\\' | ';') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let fallback = if ascii.trim_matches('_').is_empty() {
+        "download".to_string()
+    } else {
+        ascii
+    };
+    let encoded = rfc5987_encode(filename);
+    let val = format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}");
+    HeaderValue::from_str(&val)
+        .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"download\""))
+}
+
+async fn serve_file_with_range(
+    path: &Path,
+    mime: &str,
+    req: Request,
+    disposition: Option<HeaderValue>,
+) -> ApiResult<Response> {
+    let mut resp = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .unwrap_or_else(|e| match e {})
+        .into_response();
+    if let Ok(ct) = HeaderValue::from_str(mime) {
+        resp.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+    if let Some(disp) = disposition {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, disp);
+    }
+    Ok(resp)
 }
 
 // ------------------------------------------------------------------ System, Engines & Storage routes
@@ -1068,6 +1160,68 @@ async fn cancel_job_route(
         ));
     };
     Ok(Json(json!({"cancelled": cancelled})))
+}
+
+async fn job_file_route(
+    State(state): State<AppState>,
+    AxumPath((job_id, name)): AxumPath<(String, String)>,
+    ApiQuery(q): ApiQuery<FileDownloadQuery>,
+    req: Request,
+) -> ApiResult<Response> {
+    if !DOWNLOADABLE.contains(&name.as_str()) {
+        return Err(ApiError::not_found("No such file."));
+    }
+    let download = q.is_download();
+    let runner = Arc::clone(&state.runner);
+    let name_for_lookup = name.clone();
+    let (path, disposition) = tokio::task::spawn_blocking(move || -> ApiResult<(PathBuf, Option<HeaderValue>)> {
+        let folder = runner
+            .workspace_for(&job_id)
+            .ok_or_else(|| ApiError::not_found("That file isn't available (yet)."))?;
+        let path = folder.join(&name_for_lookup);
+        if !path.is_file() {
+            return Err(ApiError::not_found("That file isn't available (yet)."));
+        }
+        let disp = if download {
+            let mut filename = name_for_lookup.clone();
+            if let Ok(raw) = fs::read_to_string(folder.join("project.narrareel.json")) {
+                if let Ok(proj) = serde_json::from_str::<Value>(&raw) {
+                    let script = proj.get("script").and_then(|v| v.as_str()).unwrap_or("");
+                    let fmt = proj.get("format").and_then(|v| v.as_str()).unwrap_or("reels");
+                    let stem_x = pipeline::export_name(script, fmt, "x");
+                    let stem = stem_x.strip_suffix(".x").unwrap_or(&stem_x);
+                    let ext = Path::new(&name_for_lookup)
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("");
+                    filename = if name_for_lookup.starts_with("output") && !ext.is_empty() {
+                        format!("{stem}.{ext}")
+                    } else {
+                        format!("{stem}_{name_for_lookup}")
+                    };
+                }
+            }
+            Some(content_disposition_attachment(&filename))
+        } else {
+            None
+        };
+        Ok((path, disp))
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+
+    let mime = match Path::new(&name).extension().and_then(|s| s.to_str()) {
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("srt") => "application/x-subrip; charset=utf-8",
+        Some("ass") => "text/plain; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    serve_file_with_range(&path, mime, req, disposition).await
 }
 
 // ------------------------------------------------------------------ SPA static fallback
