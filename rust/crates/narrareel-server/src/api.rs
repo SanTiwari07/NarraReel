@@ -176,6 +176,33 @@ pub struct AppState {
     private_engines: HashSet<&'static str>,
 }
 
+impl AppState {
+    fn exclude_list(&self) -> Vec<&'static str> {
+        self.private_engines.iter().copied().collect()
+    }
+
+    fn check_voice_engine(&self, engine: &str) -> ApiResult<()> {
+        if self.private_engines.contains(engine) {
+            return Err(ApiError::forbidden(
+                "This voice engine is disabled in the public demo.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_demo_length(&self, script: &str) -> ApiResult<()> {
+        if self.demo && analyze_script(script).word_count > DEMO_MAX_WORDS {
+            return Err(ApiError::from(NarraReelError::Script(format!(
+                "The public demo is limited to {DEMO_MAX_WORDS} words (about two minutes). Install NarraReel on your computer for longer scripts."
+            ))));
+        }
+        Ok(())
+    }
+
+}
+
+// ------------------------------------------------------------------ Request/Response DTOs
+
 #[derive(Serialize)]
 struct HealthResponse {
     version: String,
@@ -239,6 +266,28 @@ async fn auth_and_demo_middleware(
                 )
                 .into_response();
             }
+        }
+    }
+
+    if state.demo {
+        let mut_blocked = method != Method::GET
+            && method != Method::OPTIONS
+            && (path.starts_with("/api/fonts")
+                || path.starts_with("/api/backgrounds")
+                || path.starts_with("/api/voices/clone")
+                || path.starts_with("/api/voices/custom")
+                || path.starts_with("/api/engines/")
+                || path.starts_with("/api/presets/styles")
+                || path.starts_with("/api/storage"));
+        let read_blocked = path.starts_with("/api/storage/folders")
+            || path.starts_with("/api/voices/custom");
+        if mut_blocked || read_blocked {
+            return ApiError::new(
+                StatusCode::FORBIDDEN,
+                "DemoLimit",
+                "This is the public demo, so uploads, cloning and downloads of models are turned off. Install NarraReel on your computer to use them.",
+            )
+            .into_response();
         }
     }
 
