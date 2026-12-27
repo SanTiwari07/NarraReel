@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { screenFor } from './flow'
@@ -132,6 +132,73 @@ describe('voice and caption choices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open voice studio' }))
     expect(await screen.findByText('Ollama speech')).toBeInTheDocument()
     expect(screen.getByText(/configured speech server/)).toBeInTheDocument()
+  })
+
+  describe('voice search', () => {
+    // 30 Edge voices named Ava, then voices that only appear after "Show more voices".
+    const catalog = () => [
+      ...Array.from({ length: 30 }, (_, i) => ({ ...ava, id: 'a' + i, ref: 'edge:a' + i })),
+      { ...ava, id: 'en-GB-LibbyNeural', name: 'Libby', ref: 'edge:en-GB-LibbyNeural', language: 'en-GB' },
+      { ...ava, id: 'hi-IN-MadhurNeural', name: 'Madhur', ref: 'edge:hi-IN-MadhurNeural', language: 'hi-IN', gender: 'male' },
+      zoey,
+    ]
+    const openPicker = async () => {
+      mockApi({ '/api/voices': catalog() })
+      useDraft.setState({ script: 'Hello.' })
+      render(<MemoryRouter initialEntries={['/voice/ai']}><App /></MemoryRouter>)
+      return await screen.findByLabelText('Search voices')
+    }
+
+    it('finds a voice by part of its display name, ignoring case and spaces, beyond the first page', async () => {
+      const search = await openPicker()
+      expect(screen.queryByRole('radio', { name: /Libby/ })).not.toBeInTheDocument()
+      fireEvent.change(search, { target: { value: '  LIB ' } })
+      expect(screen.getByRole('radio', { name: /Libby/ })).toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: /Ava/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Show more voices/ })).not.toBeInTheDocument()
+    })
+
+    it('finds a voice by part of its voice ID', async () => {
+      const search = await openPicker()
+      fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'all' } })
+      fireEvent.change(search, { target: { value: 'madhurneural' } })
+      expect(screen.getByRole('radio', { name: /Madhur/ })).toBeInTheDocument()
+      expect(within(screen.getByRole('radiogroup', { name: 'Voices' })).getAllByRole('radio')).toHaveLength(1)
+    })
+
+    it('combines the search with the language and engine filters', async () => {
+      const search = await openPicker()
+      fireEvent.change(search, { target: { value: 'a' } })
+      // "a" matches Ava, Madhur and Libby by name or ID, but the Hindi filter keeps only Madhur.
+      fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'hi' } })
+      expect(screen.getByRole('radio', { name: /Madhur/ })).toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: /Libby/ })).not.toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Voice engine'), { target: { value: 'ollama' } })
+      expect(screen.queryByRole('radio', { name: /Madhur/ })).not.toBeInTheDocument()
+      expect(screen.getByText(/No voices match your search/)).toBeInTheDocument()
+    })
+
+    it('shows an empty state when nothing matches', async () => {
+      const search = await openPicker()
+      fireEvent.change(search, { target: { value: 'nobody-here' } })
+      expect(screen.getByText(/No voices match your search/)).toBeInTheDocument()
+      expect(screen.queryByRole('radiogroup', { name: 'Voices' })).not.toBeInTheDocument()
+    })
+
+    it('restores the filtered list when cleared, without changing the selected voice', async () => {
+      const search = await openPicker()
+      const before = useDraft.getState().voice
+      const tilesBefore = within(screen.getByRole('radiogroup', { name: 'Voices' })).getAllByRole('radio').length
+      fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Voices' })).getAllByRole('radio', { name: /Ava/ })[1])
+      const selected = useDraft.getState().voice
+      expect(selected).not.toEqual(before)
+      fireEvent.change(search, { target: { value: 'libby' } })
+      expect(within(screen.getByRole('radiogroup', { name: 'Voices' })).getAllByRole('radio')).toHaveLength(1)
+      fireEvent.change(search, { target: { value: '' } })
+      expect(within(screen.getByRole('radiogroup', { name: 'Voices' })).getAllByRole('radio')).toHaveLength(tilesBefore)
+      expect(screen.getByRole('button', { name: /Show more voices/ })).toBeInTheDocument()
+      expect(useDraft.getState().voice).toEqual(selected)
+    })
   })
 
   it('does not report a failed voice when navigation interrupts a pending sample', async () => {
