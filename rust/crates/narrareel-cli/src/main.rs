@@ -179,6 +179,83 @@ enum Commands {
         json: bool,
     },
 
+    /// Make the finished video: narration, word-synced captions, one ffmpeg render.
+    Make {
+        /// Script file ('-' reads stdin)
+        script: Option<String>,
+        /// A .narrareel.json project file
+        #[arg(long = "project")]
+        project_file: Option<PathBuf>,
+        /// <engine>:<voice>
+        #[arg(long, default_value = DEFAULT_VOICE)]
+        voice: String,
+        /// 0.5 - 2.0 (not with --target)
+        #[arg(long)]
+        speed: Option<f64>,
+        /// Exact length: 60s, 6m, 1:30 ...
+        #[arg(long)]
+        target: Option<String>,
+        /// 0 calm .. 1 hype
+        #[arg(long, default_value_t = 0.5)]
+        energy: f64,
+        /// default or turbo (Chatterbox)
+        #[arg(long = "voice-style", default_value = "default")]
+        voice_style: String,
+        /// Use per-beat emotion cues, dynamic pauses and room tone
+        #[arg(long)]
+        expressive: bool,
+        /// Emotion reference ('auto', emotion name, or local WAV path)
+        #[arg(long = "emotion-ref")]
+        emotion_ref: Option<String>,
+        /// Prosody transfer blend 0..1
+        #[arg(long = "emotion-strength", default_value_t = 0.5)]
+        emotion_strength: f64,
+        /// reels, youtube, square, portrait, audio
+        #[arg(long, default_value = "reels")]
+        format: String,
+        /// Caption preset (see `narrareel styles`)
+        #[arg(long, default_value = "bold-pop")]
+        style: String,
+        /// Font id (see `narrareel fonts`)
+        #[arg(long)]
+        font: Option<String>,
+        /// Style tweak, e.g. colors.highlight=#FF4B4B
+        #[arg(long = "set")]
+        set_overrides: Vec<String>,
+        /// #RRGGBB colour, an image/video path, or 'transparent'
+        #[arg(long, default_value = "#101010")]
+        background: String,
+        /// fast, balanced or high
+        #[arg(long, default_value = "balanced")]
+        quality: String,
+        /// video.mp4 (a file) or a folder
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Download models without asking
+        #[arg(short, long)]
+        yes: bool,
+        /// Machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Render one caption frame (no voice needed) to check how a style looks.
+    Preview {
+        /// Script file ('-' reads stdin)
+        script: String,
+        /// PNG to write
+        #[arg(short, long, default_value = "preview.png")]
+        output: PathBuf,
+        #[arg(long, default_value = "reels")]
+        format: String,
+        #[arg(long, default_value = "bold-pop")]
+        style: String,
+        #[arg(long)]
+        font: Option<String>,
+        #[arg(long = "set")]
+        set_overrides: Vec<String>,
+    },
+
     /// List caption fonts (use the id with --font).
     Fonts {
         #[arg(long)]
@@ -242,6 +319,39 @@ fn read_script(path: &str) -> Result<String> {
 fn emit_json<T: serde::Serialize>(val: &T) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(val)?);
     Ok(())
+}
+
+fn parse_overrides(pairs: &[String]) -> Result<HashMap<String, Value>> {
+    let mut root = serde_json::Map::new();
+    for pair in pairs {
+        let Some((key, raw)) = pair.split_once('=') else {
+            return Err(NarraReelError::Script(format!(
+                "--set expects key=value, got '{pair}'."
+            )));
+        };
+        let value: Value =
+            serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+        let parts: Vec<&str> = key.trim().split('.').map(|s| s.trim()).collect();
+        if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
+            return Err(NarraReelError::Script(format!(
+                "--set key cannot have empty segments in '{pair}'."
+            )));
+        }
+        let mut cur = &mut root;
+        for &part in &parts[..parts.len() - 1] {
+            let entry = cur
+                .entry(part.to_string())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if !entry.is_object() {
+                return Err(NarraReelError::Script(format!(
+                    "--set key conflict at '{part}' in '{pair}'."
+                )));
+            }
+            cur = entry.as_object_mut().unwrap();
+        }
+        cur.insert(parts[parts.len() - 1].to_string(), value);
+    }
+    Ok(root.into_iter().collect())
 }
 
 fn confirm(prompt: &str, default_yes: bool) -> Result<bool> {
@@ -818,6 +928,265 @@ fn run(cli: Cli) -> Result<i32> {
             if let Some(ref note) = result.note {
                 eprintln!("{note}");
             }
+            Ok(0)
+        }
+
+        Commands::Make {
+            script,
+            project_file,
+            voice,
+            speed,
+            target,
+            energy,
+            voice_style,
+            expressive,
+            emotion_ref,
+            emotion_strength,
+            format,
+            style,
+            font,
+            set_overrides,
+            background,
+            quality,
+            output,
+            yes,
+            json: json_out,
+        } => {
+            let to_file = output
+                .as_ref()
+                .and_then(|p| p.extension())
+                .and_then(|s| s.to_str())
+                .map(|ext| VIDEO_SUFFIXES.contains(&format!(".{}", ext.to_ascii_lowercase()).as_str()))
+                .unwrap_or(false);
+
+            let mut project = if let Some(pf) = project_file {
+                let raw = fs::read_to_string(&pf).map_err(|e| {
+                    if e.kind() == io::ErrorKind::NotFound {
+                        NarraReelError::Script(format!("Project file not found: {}", pf.display()))
+                    } else {
+                        NarraReelError::Script(format!(
+                            "Could not read project file {}: {e}",
+                            pf.display()
+                        ))
+                    }
+                })?;
+                let clean = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+                serde_json::from_str::<ProjectConfig>(clean)?
+            } else {
+                let Some(script_arg) = script else {
+                    return Err(NarraReelError::Script(
+                        "Give a script file, or --project file.narrareel.json.".into(),
+                    ));
+                };
+                if speed.is_some() && target.is_some() {
+                    return Err(NarraReelError::Script(
+                        "Use either --speed or --target, not both.".into(),
+                    ));
+                }
+                let bg_ext = Path::new(&background)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| format!(".{}", s.to_ascii_lowercase()))
+                    .unwrap_or_default();
+                let bg = if background.eq_ignore_ascii_case("transparent") {
+                    BackgroundConfig {
+                        kind: "transparent".into(),
+                        ..Default::default()
+                    }
+                } else if IMAGE_SUFFIXES.contains(&bg_ext.as_str()) {
+                    BackgroundConfig {
+                        kind: "image".into(),
+                        path: Some(background),
+                        ..Default::default()
+                    }
+                } else if BG_VIDEO_SUFFIXES.contains(&bg_ext.as_str()) {
+                    BackgroundConfig {
+                        kind: "video".into(),
+                        path: Some(background),
+                        ..Default::default()
+                    }
+                } else {
+                    BackgroundConfig {
+                        kind: "solid".into(),
+                        color: background,
+                        ..Default::default()
+                    }
+                };
+                let container = if to_file {
+                    output
+                        .as_ref()
+                        .and_then(|p| p.extension())
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase())
+                        .unwrap_or_else(|| "mp4".into())
+                } else {
+                    "mp4".into()
+                };
+                if to_file && bg.kind == "transparent" && container == "mp4" {
+                    return Err(NarraReelError::Script(
+                        "MP4 cannot hold transparency. Use a .webm or .mov output path.".into(),
+                    ));
+                }
+                let eff_expressive = expressive
+                    || emotion_ref
+                        .as_deref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                ProjectConfig {
+                    narrareel_version: narrareel_core::VERSION.to_string(),
+                    script: read_script(&script_arg)?,
+                    duration: DurationConfig {
+                        target_seconds: target
+                            .as_deref()
+                            .map(duration::parse_duration)
+                            .transpose()?,
+                        ..Default::default()
+                    },
+                    voice: VoiceSelection::parse(
+                        &voice,
+                        speed.unwrap_or(1.0),
+                        energy,
+                        &voice_style,
+                        eff_expressive,
+                        emotion_ref,
+                        emotion_strength,
+                    )?,
+                    format,
+                    captions: CaptionsConfig {
+                        preset: style,
+                        font,
+                        overrides: parse_overrides(&set_overrides)?,
+                        keep_emoji: false,
+                    },
+                    background: bg,
+                    export: ExportConfig {
+                        video: container,
+                        quality,
+                        ..Default::default()
+                    },
+                }
+            };
+
+            // Normalize & validate BEFORE creating any workspace folder so transparent mp4 -> webm
+            // is reflected in export_name and invalid inputs never leak empty job directories.
+            if to_file
+                && project.background.kind == "transparent"
+                && output
+                    .as_ref()
+                    .and_then(|p| p.extension())
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("mp4"))
+                    .unwrap_or(false)
+            {
+                return Err(NarraReelError::Script(
+                    "MP4 cannot hold transparency. Use a .webm or .mov output path.".into(),
+                ));
+            }
+            project.normalize_and_validate()?;
+            if analyze_script(&project.script).word_count == 0 {
+                return Err(NarraReelError::Script(
+                    "Your script is empty. Paste or type some text first.".into(),
+                ));
+            }
+            let _ = captions::get_format(&project.format)?;
+            let _ = captions::resolve_style(
+                &project.captions.preset,
+                Some(&project.captions.overrides),
+                project.captions.font.as_deref(),
+            )?;
+
+            let cancel = install_cancel_handler();
+            let backend = SpeechBackend::new();
+            ensure_engine_ready(&backend, &project.voice.engine, yes, json_out)?;
+
+            let ws = match (&output, to_file) {
+                (Some(dir), false) => Workspace::new(dir.clone())?,
+                _ => Workspace::create(None)?,
+            };
+            let printer = progress_printer(!json_out && io::stderr().is_terminal());
+            let res = pipeline::make_video(
+                &project,
+                &ws,
+                &backend,
+                Some(&printer),
+                Some(&cancel),
+                false,
+            );
+            backend.shutdown();
+            let res = res?;
+
+            let mut final_video = res.video.clone();
+            if let (Some(ref vid), Some(ref out_p), true) = (&final_video, &output, to_file) {
+                if let Some(parent) = out_p.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::copy(vid, out_p)?;
+                final_video = Some(out_p.clone());
+            }
+
+            if json_out {
+                let mut val = serde_json::to_value(&res)?;
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert(
+                        "video".into(),
+                        final_video
+                            .as_ref()
+                            .map(|p| Value::String(p.display().to_string()))
+                            .unwrap_or(Value::Null),
+                    );
+                }
+                emit_json(&val)?;
+                return Ok(0);
+            }
+
+            println!("Done: {}", duration::format_duration(res.duration));
+            if let Some(ref vid) = final_video {
+                println!("  video: {}", vid.display());
+                let name = pipeline::export_name(
+                    &project.script,
+                    &project.format,
+                    &project.export.video,
+                );
+                println!("  suggested name: {name}");
+            }
+            println!("  folder: {}", res.folder.display());
+            for w in &res.warnings {
+                eprintln!("  ! {w}");
+            }
+            if let Some(ref note) = res.note {
+                eprintln!("{note}");
+            }
+            Ok(0)
+        }
+
+        Commands::Preview {
+            script,
+            output,
+            format,
+            style,
+            font,
+            set_overrides,
+        } => {
+            let project = ProjectConfig {
+                narrareel_version: narrareel_core::VERSION.to_string(),
+                script: read_script(&script)?,
+                duration: Default::default(),
+                voice: VoiceSelection::default(),
+                format,
+                captions: CaptionsConfig {
+                    preset: style,
+                    font,
+                    overrides: parse_overrides(&set_overrides)?,
+                    keep_emoji: false,
+                },
+                background: Default::default(),
+                export: Default::default(),
+            };
+            let png = pipeline::preview_frame(&project, None, None)?;
+            fs::write(&output, png)?;
+            println!("Wrote {}", output.display());
             Ok(0)
         }
 
