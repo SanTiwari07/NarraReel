@@ -474,6 +474,16 @@ impl JobRunner {
         self.jobs.lock().ok()?.get(id).cloned()
     }
 
+    pub fn cancel(&self, id: &str) -> Option<bool> {
+        let handle = self.get(id)?;
+        let rec = handle.lock().ok()?;
+        if rec.finished() {
+            return Some(false);
+        }
+        rec.cancel.store(true, Ordering::Relaxed);
+        Some(true)
+    }
+
     pub fn workspace_for(&self, job_id: &str) -> Option<PathBuf> {
         // Strict single-component job_id validation (blocks ".", "..", "/", "\\").
         if job_id.is_empty()
@@ -1046,6 +1056,18 @@ async fn job_events_route(
         HeaderValue::from_static("no"),
     );
     Ok(resp)
+}
+
+async fn cancel_job_route(
+    State(state): State<AppState>,
+    AxumPath(job_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let Some(cancelled) = state.runner.cancel(&job_id) else {
+        return Err(ApiError::not_found(
+            "That job doesn't exist (the app may have been restarted).",
+        ));
+    };
+    Ok(Json(json!({"cancelled": cancelled})))
 }
 
 // ------------------------------------------------------------------ SPA static fallback
