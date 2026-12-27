@@ -201,6 +201,47 @@ def main() -> None:
                 send_error(exc)
             continue
 
+        if op == "synthesize":
+            try:
+                voice = VoiceSelection.model_validate(req["voice"])
+                eng = registry.get_engine(voice.engine)
+                _check_engine_ready(eng)
+                native_speed = bool(eng.supports_native_speed(voice))
+                engine_voice = voice.model_copy(
+                    update={"speed": voice.speed if native_speed else 1.0}
+                )
+                unit = SynthUnit(
+                    sentence_idx=int(req.get("sentence_idx", 0)),
+                    token_start=0,
+                    token_end=0,
+                    text=str(req["text"]),
+                    mood=req.get("mood"),
+                    tts_text=req.get("tts_text"),
+                )
+                beat_idx = int(req.get("beat_idx", 0))
+                audio = eng.synthesize_unit(unit, engine_voice, beat_idx=beat_idx)
+                samples = np.ascontiguousarray(audio.samples, dtype="<f4").reshape(-1)
+                words = (
+                    [[w, float(s), float(e)] for (w, s, e) in audio.words]
+                    if audio.words
+                    else None
+                )
+                send(
+                    {
+                        "ok": True,
+                        "sample_rate": int(audio.sample_rate),
+                        "samples": int(samples.size),
+                        "words": words,
+                        "native_speed": native_speed,
+                        "engine_version": eng.version,
+                        "voice_key": eng.cache_voice_key(voice),
+                    },
+                    samples.tobytes(),
+                )
+            except Exception as exc:
+                send_error(exc)
+            continue
+
         send({"ok": False, "error": f"Unknown op: {op!r}", "error_type": "ScriptError"})
 
 

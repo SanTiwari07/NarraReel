@@ -269,4 +269,64 @@ impl MlWorker {
         })
     }
 
+    fn synthesize(
+        &mut self,
+        unit: &SynthUnit,
+        voice: &VoiceSelection,
+        beat_idx: usize,
+    ) -> std::result::Result<SentenceAudio, RoundtripErr> {
+        let (header, pcm) = self.roundtrip(
+            &json!({
+                "op": "synthesize",
+                "voice": voice,
+                "text": unit.text,
+                "mood": unit.mood,
+                "tts_text": unit.tts_text,
+                "sentence_idx": unit.sentence_idx,
+                "beat_idx": beat_idx,
+            }),
+            None,
+            None,
+        )?;
+        let sample_rate = header
+            .get("sample_rate")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(24_000) as u32;
+        let native_speed = header
+            .get("native_speed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let engine_version = header
+            .get("engine_version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("1")
+            .to_string();
+        let voice_key = header
+            .get("voice_key")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&voice.voice_id)
+            .to_string();
+        let words = header.get("words").and_then(|v| v.as_array()).map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let a = item.as_array()?;
+                    Some((
+                        a.first()?.as_str()?.to_string(),
+                        a.get(1)?.as_f64()?,
+                        a.get(2)?.as_f64()?,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        });
+        let samples = crate::audio::le_bytes_to_samples(&pcm);
+        Ok(SentenceAudio {
+            samples,
+            sample_rate,
+            words,
+            native_speed,
+            engine_version,
+            voice_key,
+        })
+    }
+
 }
