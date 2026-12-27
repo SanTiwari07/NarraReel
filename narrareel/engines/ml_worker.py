@@ -375,6 +375,75 @@ def main() -> None:
                 send_error(exc)
             continue
 
+        if op == "storage_info":
+            try:
+                send({"ok": True, "data": asdict(model_store.info())})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "storage_folders":
+            try:
+                send({"ok": True, "data": asdict(model_store.list_folders(req.get("path")))})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "storage_keep":
+            try:
+                send({"ok": True, "data": asdict(model_store.keep_default())})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "storage_check":
+            try:
+                root = model_store.check_location(str(req["path"]))
+                send({"ok": True, "data": {"path": str(root)}})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "storage_set":
+            try:
+                root = model_store.check_location(str(req["path"]))
+                leftovers = model_store.set_location(root, send_progress)
+                send({"ok": True, "data": {"path": str(root), "leftovers": leftovers}})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "engine_prepare":
+            try:
+                from narrareel.errors import EngineUnavailable
+
+                engine_id = str(req["engine_id"])
+                eng = registry.get_engine(engine_id)
+                status = eng.status()
+                if not status.available:
+                    raise EngineUnavailable(status.reason or f"{engine_id} is not available.")
+                eng.prepare(send_progress)
+                send({"ok": True, "data": {"engine": engine_id}})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
+        if op == "engine_install":
+            try:
+                from narrareel.errors import EngineError
+
+                engine_id = str(req["engine_id"])
+                extra = installer.EXTRAS.get(engine_id)
+                if extra is None:
+                    raise EngineError(f"'{engine_id}' has nothing to install.")
+                if registry.get_engine(engine_id).status().available:
+                    raise EngineError(f"'{engine_id}' is already installed.")
+                installer.install_extra(extra, send_progress, threading.Event())
+                send({"ok": True, "data": {"engine": engine_id}})
+            except Exception as exc:
+                send_error(exc)
+            continue
+
         send({"ok": False, "error": f"Unknown op: {op!r}", "error_type": "ScriptError"})
 
 
