@@ -321,3 +321,175 @@ impl SentenceCache {
         count
     }
 }
+
+// ------------------------------------------------------------------ speak
+
+pub struct SpeakOptions {
+    pub target_seconds: Option<f64>,
+    pub pause_scale: Option<f64>,
+    pub plan_option: String, // "adjust_delivery" | "speed_only"
+    pub timing: String,      // "auto" | "estimated" | "aligned"
+    pub loudness: Option<f64>,
+    pub energy_processing: bool,
+    pub use_cache: bool,
+}
+
+impl Default for SpeakOptions {
+    fn default() -> Self {
+        Self {
+            target_seconds: None,
+            pause_scale: None,
+            plan_option: "adjust_delivery".to_string(),
+            timing: "auto".to_string(),
+            loudness: None,
+            energy_processing: true,
+            use_cache: true,
+        }
+    }
+}
+
+struct Clip {
+    unit: SynthUnit,
+    samples: Vec<f32>,
+    words: Option<Vec<(String, f64, f64)>>,
+    trim_offset: f64,
+    tempo: f64,
+}
+
+impl Clip {
+    fn seconds(&self) -> f64 {
+        self.samples.len() as f64 / SAMPLE_RATE as f64
+    }
+}
+
+fn emit(cb: Option<&(dyn Fn(ProgressEvent) + Sync)>, stage: &str, fraction: f64, message: &str) {
+    if let Some(f) = cb {
+        f(ProgressEvent {
+            stage: stage.to_string(),
+            fraction: fraction.clamp(0.0, 1.0),
+            message: message.to_string(),
+            detail: HashMap::new(),
+        });
+    }
+}
+
+fn check_cancel(cancel: Option<&Arc<AtomicBool>>) -> Result<()> {
+    if let Some(flag) = cancel {
+        if flag.load(Ordering::Relaxed) {
+            return Err(NarraReelError::Cancelled);
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn synthesize_units(
+    backend: &SpeechBackend,
+    voice: &VoiceSelection,
+    meta: &VoiceMeta,
+    units: &[SynthUnit],
+    cache: Option<&SentenceCache>,
+    expressive: bool,
+    base_fraction: f64,
+    span_fraction: f64,
+    progress: Option<&(dyn Fn(ProgressEvent) + Sync)>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<Vec<Clip>> {
+    let engine_speed = if meta.native_speed { voice.speed } else { 1.0 };
+    let base_tempo = if meta.native_speed { 1.0 } else { voice.speed };
+    let key_energy = if meta.energy_control != "none" {
+        Some(voice.energy)
+    } else {
+        None
+    };
+    let mut engine_voice = voice.clone();
+    engine_voice.speed = engine_speed;
+
+    let mut clips = Vec::with_capacity(units.len());
+    for (idx, unit) in units.iter().enumerate() {
+        check_cancel(cancel)?;
+        let spoken_key_text = if voice.style == "turbo" {
+            unit.tts_text.as_deref().unwrap_or(&unit.text)
+        } else {
+            &unit.text
+        };
+        let key = SentenceCache::make_key(
+            &voice.engine,
+            &meta.engine_version,
+            &meta.voice_key,
+            engine_speed,
+            key_energy,
+            spoken_key_text,
+            if expressive {
+                unit.mood.as_deref()
+            } else {
+                None
+            },
+            &voice.style,
+            expressive,
+            voice.emotion_ref.as_deref(),
+            voice.emotion_strength,
+        );
+
+        let cached = if let Some(c) = cache.and_then(|c| c.get(&key, &meta.engine_version, &meta.voice_key)) {
+            c
+        } else {
+            let raw = backend.synthesize(unit, &engine_voice, idx)?;
+            if raw.samples.is_empty() {
+                let preview: String = unit.text.chars().take(60).collect();
+                return Err(NarraReelError::Engine(format!(
+                    "The voice produced no audio for: {preview:?}"
+                )));
+            }
+            let resampled = audio::resample(&raw.samples, raw.sample_rate, SAMPLE_RATE)?;
+            let pad_ms = if expressive { 45.0 } else { 30.0 };
+            let thresh = if expressive { -48.0 } else { -45.0 };
+            let (trimmed, trim_offset) = audio::trim_silence(&resampled, SAMPLE_RATE, thresh, pad_ms);
+            let item = CachedClip {
+                samples: trimmed,
+                words: raw.words,
+                trim_offset,
+                native_speed: raw.native_speed,
+            };
+            if let Some(c) = cache {
+                c.put(&key, &item, &raw.engine_version, &raw.voice_key);
+            }
+            item
+        };
+
+        let mut unit_tempo = base_tempo;
+        if expressive && !cached.native_speed && unit.mood.is_some() {
+            unit_tempo = (base_tempo * director::mood_tempo(unit.mood.as_deref())).clamp(0.5, 2.0);
+        }
+        let mut samples = if (unit_tempo - 1.0).abs() > 1e-4 {
+            audio::change_tempo(&cached.samples, unit_tempo, SAMPLE_RATE)?
+        } else {
+            cached.samples
+        };
+        if expressive && unit.mood.is_some() {
+            samples = audio::apply_mood_eq(&samples, unit.mood.as_deref(), SAMPLE_RATE)?;
+            samples = audio::apply_mood_gain(&samples, director::mood_gain_db(unit.mood.as_deref()));
+        }
+
+        let done = idx + 1;
+        let msg = if expressive {
+            format!("Generating voice (beat {done}/{})", units.len())
+        } else {
+            format!("Generating voice (sentence {done}/{})", units.len())
+        };
+        emit(
+            progress,
+            "voice",
+            base_fraction + span_fraction * (done as f64 / units.len().max(1) as f64),
+            &msg,
+        );
+        clips.push(Clip {
+            unit: unit.clone(),
+            samples,
+            words: cached.words,
+            trim_offset: cached.trim_offset,
+            tempo: unit_tempo,
+        });
+    }
+    Ok(clips)
+}
