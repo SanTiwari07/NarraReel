@@ -82,5 +82,44 @@ fn bg_input(spec: &RenderSpec, duration: f64) -> Result<(Vec<String>, String)> {
             String::new(),
         ));
     }
-    Err(NarraReelError::FFmpeg("Unsupported background".into()))
+    let Some(bg_file) = &spec.background_file else {
+        return Err(NarraReelError::FFmpeg(format!(
+            "A {} background needs a file.",
+            spec.background
+        )));
+    };
+    let mut filter = format!(
+        "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1",
+        spec.width, spec.height, spec.width, spec.height
+    );
+    if spec.blur > 0.0 {
+        filter.push_str(&format!(",gblur=sigma={}", spec.blur));
+    }
+    if spec.darken > 0.0 {
+        let bright = -spec.darken.min(1.0) * 0.5;
+        filter.push_str(&format!(",eq=brightness={bright:.3}"));
+    }
+    filter.push_str(&format!(",fps={}", spec.fps));
+    let args = if spec.background == "image" {
+        vec![
+            "-loop".into(),
+            "1".into(),
+            "-framerate".into(),
+            spec.fps.to_string(),
+            "-t".into(),
+            format!("{duration:.3}"),
+            "-i".into(),
+            bg_file.clone(),
+        ]
+    } else {
+        vec![
+            "-stream_loop".into(),
+            "-1".into(),
+            "-t".into(),
+            format!("{duration:.3}"),
+            "-i".into(),
+            bg_file.clone(),
+        ]
+    };
+    Ok((args, filter))
 }
