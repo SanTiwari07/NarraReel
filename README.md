@@ -24,7 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/5HMjcHrFimQ"><strong>▶ Watch: I gave my AI voice clone 22 moods</strong></a> (1:29)<br>
+  <a href="https://youtu.be/5HMjcHrFimQ"><img src="docs/assets/video-22-moods.webp" width="600" alt="Play the YouTube video: I gave my AI voice clone 22 moods"></a><br>
+  <a href="https://youtu.be/5HMjcHrFimQ"><strong>Hear it: I gave my AI voice clone 22 moods</strong></a> (1:29)<br>
   New to NarraReel? <a href="https://youtu.be/9aqRHCLlM5k">See the intro video</a>
 </p>
 
