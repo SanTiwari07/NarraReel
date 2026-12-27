@@ -27,6 +27,125 @@ use uuid::Uuid;
 pub const MAX_TEMPO_CORRECTION: f64 = 0.06;
 pub const TARGET_TOLERANCE: f64 = 0.02;
 
+// ------------------------------------------------------------------ Workspace
+
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    pub path: PathBuf,
+}
+
+impl Workspace {
+    pub fn new(path: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&path)?;
+        Ok(Self { path })
+    }
+
+    pub fn create(base: Option<PathBuf>) -> Result<Self> {
+        let root = base.unwrap_or_else(config::jobs_dir);
+        fs::create_dir_all(&root)?;
+        for _ in 0..20 {
+            let stamp = Local::now().format("%Y-%m-%d_%H%M%S");
+            let hex = &Uuid::new_v4().simple().to_string()[..6];
+            let p = root.join(format!("{stamp}_{hex}"));
+            if fs::create_dir(&p).is_ok() {
+                return Ok(Self { path: p });
+            }
+        }
+        Err(NarraReelError::Script(
+            "Could not create a unique job folder.".into(),
+        ))
+    }
+
+    pub fn id(&self) -> String {
+        self.path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string()
+    }
+
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+
+    pub fn write_json<T: Serialize>(&self, name: &str, data: &T) -> Result<PathBuf> {
+        let p = self.file(name);
+        fs::write(&p, serde_json::to_string_pretty(data)?)?;
+        Ok(p)
+    }
+
+    pub fn read_json<T: for<'de> Deserialize<'de>>(&self, name: &str) -> Result<T> {
+        let raw = fs::read_to_string(self.file(name))?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+}
+
+pub fn list_jobs(base: Option<&Path>) -> Vec<PathBuf> {
+    let owned;
+    let dir = match base {
+        Some(p) => p,
+        None => {
+            owned = config::data_dir().join("jobs");
+            &owned
+        }
+    };
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut jobs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    jobs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    jobs
+}
+
+pub fn clean_jobs(
+    keep: Option<usize>,
+    max_age_days: f64,
+    base: Option<&Path>,
+    dry_run: bool,
+) -> Vec<PathBuf> {
+    let keep_n = keep.unwrap_or_else(|| config::load_settings().keep_jobs);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let owned_dir;
+    let jobs_base = match base {
+        Some(p) => p,
+        None => {
+            owned_dir = if dry_run {
+                config::data_dir().join("jobs")
+            } else {
+                config::jobs_dir()
+            };
+            &owned_dir
+        }
+    };
+    let mut removed = Vec::new();
+    for (idx, job) in list_jobs(Some(jobs_base)).into_iter().enumerate() {
+        if idx < keep_n {
+            continue;
+        }
+        let mtime = fs::metadata(&job)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(now);
+        let age_days = (now - mtime) / 86400.0;
+        if age_days >= max_age_days {
+            if !dry_run {
+                let _ = fs::remove_dir_all(&job);
+            }
+            removed.push(job);
+        }
+    }
+    removed
+}
+
 // ------------------------------------------------------------------ SentenceCache
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
