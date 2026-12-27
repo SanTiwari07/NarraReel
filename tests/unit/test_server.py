@@ -255,6 +255,11 @@ def test_job_lifecycle_sse_files_and_rerender(client):
     assert "narrareel_wake-up-early_reels.mp4" in dl.headers["content-disposition"]
     srt = client.get(f"/api/jobs/{job_id}/files/captions.srt").text
     assert "-->" in srt
+    assert files["captions_vtt"] == "captions.vtt"
+    vtt = client.get(f"/api/jobs/{job_id}/files/captions.vtt")
+    assert vtt.status_code == 200
+    assert vtt.text.startswith("WEBVTT")
+    assert "." in vtt.text.split("-->", 1)[0]
     words = client.get(f"/api/jobs/{job_id}/files/words.json").json()
     assert words[0]["source"] == "native"
     assert client.get(f"/api/jobs/{job_id}/files/log.txt").status_code == 404

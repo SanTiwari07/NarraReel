@@ -261,7 +261,7 @@ def test_speak_end_to_end_with_fake_engine(script_file, tmp_path):
     assert res.exit_code == 0, res.output
     data = json.loads(res.output)
     assert data["target_met"] is True
-    for name in ("voice.mp3", "voice.wav", "words.json", "captions.srt"):
+    for name in ("voice.mp3", "voice.wav", "words.json", "captions.srt", "captions.vtt"):
         assert (out / name).is_file()
     registry.reset_instances()
     registry.ENGINES.pop("fake", None)

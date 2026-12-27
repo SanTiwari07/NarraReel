@@ -301,7 +301,7 @@ def speak(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Download models without asking")] = False,
     json_out: Annotated[bool, typer.Option("--json")] = False,
 ):
-    """Narrate a script: writes voice.mp3, voice.wav, words.json and captions.srt."""
+    """Narrate a script: writes voice.mp3, voice.wav, words.json, captions.srt and captions.vtt."""
     from .engines.registry import resolve_voice
     from .jobs.workspace import Workspace
     from .pipeline.speak import speak as run_speak
@@ -337,7 +337,7 @@ def speak(
                     "words": len(result.words)})  # fmt: skip
         return
     typer.echo(f"Done: {format_duration(result.duration)} of narration in {ws.path}")
-    for name in ("voice.mp3", "voice.wav", "words.json", "captions.srt"):
+    for name in ("voice.mp3", "voice.wav", "words.json", "captions.srt", "captions.vtt"):
         typer.echo(f"  {ws.file(name)}")
     if result.note:
         typer.secho(result.note, fg=typer.colors.YELLOW)

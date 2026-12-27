@@ -15,6 +15,7 @@ import numpy as np
 from .. import config
 from ..audio import process as ap
 from ..captions.srt import build_srt
+from ..captions.vtt import build_vtt
 from ..engines.base import SentenceAudio, TTSEngine
 from ..engines.registry import resolve_voice
 from ..errors import EngineError, EngineUnavailable, JobCancelled, ScriptError
@@ -335,6 +336,7 @@ def speak(
         ap.encode_mp3(wav, mp3)
         ws.write_json("words.json", [w.model_dump() for w in words])
         ws.file("captions.srt").write_text(build_srt(analysis, words), encoding="utf-8")
+        ws.file("captions.vtt").write_text(build_vtt(analysis, words), encoding="utf-8")
 
         sentence_spans = [sentence_bounds[s.idx] for s in analysis.sentences]
         met, note = _target_report(analysis, duration, target_seconds)

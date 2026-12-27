@@ -25,7 +25,7 @@ from .workspace import Workspace, list_jobs
 log = logging.getLogger("narrareel.jobs")
 
 Status = Literal["queued", "running", "done", "failed", "cancelled"]
-RERENDER_FILES = ("voice.wav", "voice.mp3", "words.json", "project.json", "captions.srt")
+RERENDER_FILES = ("voice.wav", "voice.mp3", "words.json", "project.json", "captions.srt", "captions.vtt")
 
 
 @dataclass
@@ -254,6 +254,7 @@ def _result_summary(res: Any) -> dict[str, Any]:
         "audio_wav": res.audio_wav,
         "audio_mp3": res.audio_mp3,
         "captions_srt": res.captions_srt,
+        "captions_vtt": res.captions_vtt,
         "captions_ass": res.captions_ass,
         "words_json": res.words_json,
         "project": res.project_file,
