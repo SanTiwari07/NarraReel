@@ -72,11 +72,17 @@ Install extras into the same virtual environment used by the ML sidecar (`NARRAR
 <details>
 <summary><b>Docker</b></summary>
 
-The multi-stage image builds the native Rust binary, the React web app, and the Python ML sidecar (`offline` + `align`) together:
+Run the published image, then open the link it prints. Use `:2.2.0` instead of `:latest` to stay on one version.
+
+```bash
+docker run -p 127.0.0.1:8765:8765 -v narrareel-data:/data ghcr.io/santiwari07/narrareel:latest
+```
+
+The image is for 64-bit Intel and AMD computers. It includes the native app, the editor, offline voices and word alignment. To build it from source:
 
 ```bash
 docker build -f docker/Dockerfile -t narrareel .
-docker run -p 127.0.0.1:8765:8765 -v narrareel-data:/data narrareel     # open the link it prints
+docker run -p 127.0.0.1:8765:8765 -v narrareel-data:/data narrareel
 ```
 
 </details>
