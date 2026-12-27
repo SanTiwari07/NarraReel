@@ -755,6 +755,56 @@ pub fn save_user_style(style: &CaptionStyle) -> Result<PathBuf> {
     Ok(path)
 }
 
+// ------------------------------------------------------------------ ASS writer
+
+#[derive(Debug, Clone)]
+pub struct CapWord {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+    pub sentence_idx: usize,
+    pub emphasis: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CaptionChunk {
+    pub words: Vec<CapWord>,
+    pub lines: Vec<Vec<usize>>,
+    pub start: f64,
+    pub end: f64,
+    pub sentence_idx: usize,
+}
+
+pub struct CaptionResult {
+    pub ass: String,
+    pub chunks: Vec<CaptionChunk>,
+    pub font: FontInfo,
+    pub warnings: Vec<String>,
+}
+
+fn display_text(raw: &str, uppercase: bool, keep_emoji: bool) -> String {
+    let filtered: String = if keep_emoji {
+        raw.to_string()
+    } else {
+        raw.chars()
+            .filter(|&c| !is_emoji(c) && c != '\u{fe0f}')
+            .collect()
+    };
+    let collapsed = filtered.split_whitespace().collect::<Vec<_>>().join(" ");
+    if uppercase {
+        collapsed.to_uppercase()
+    } else {
+        collapsed
+    }
+}
+
+fn auto_emphasis(text: &str) -> bool {
+    let letters: Vec<char> = text.chars().filter(|&c| is_letter(c)).collect();
+    text.chars().any(is_digit_char)
+        || letters.len() >= 8
+        || (letters.len() >= 2 && letters.iter().all(|c| c.is_uppercase()))
+}
+
 fn measure_text_px(face: Option<&ttf_parser::Face<'_>>, size: f64, spacing: f64, text: &str) -> f64 {
     let count = text.chars().count();
     if let Some(f) = face {
@@ -790,4 +840,251 @@ fn missing_glyphs(face: Option<&ttf_parser::Face<'_>>, text: &str) -> BTreeSet<c
         }
     }
     missing
+}
+
+fn fit_lines(widths: &[f64], space: f64, max_width: f64, max_lines: usize) -> Option<Vec<Vec<usize>>> {
+    let n = widths.len();
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    let line_w = |i: usize, j: usize| -> f64 {
+        widths[i..j].iter().sum::<f64>() + space * (j - i).saturating_sub(1) as f64
+    };
+    if line_w(0, n) <= max_width {
+        return Some(vec![(0..n).collect()]);
+    }
+    if max_lines < 2 || n < 2 {
+        return None;
+    }
+    let mut best: Option<(usize, f64)> = None;
+    for cut in 1..n {
+        let w = line_w(0, cut).max(line_w(cut, n));
+        if w <= max_width && best.map(|(_, bw)| w < bw).unwrap_or(true) {
+            best = Some((cut, w));
+        }
+    }
+    best.map(|(cut, _)| vec![(0..cut).collect(), (cut..n).collect()])
+}
+
+pub fn build_captions(
+    words: &[WordTiming],
+    analysis: &ScriptAnalysis,
+    style: &CaptionStyle,
+    fmt: &VideoFormat,
+    keep_emoji: bool,
+) -> Result<CaptionResult> {
+    let font = get_font(&style.font.id)?;
+    let font_bytes = fs::read(&font.path).ok();
+    let parsed_face = font_bytes
+        .as_deref()
+        .and_then(|b| ttf_parser::Face::parse(b, 0).ok());
+
+    let mut cap_words: Vec<CapWord> = Vec::new();
+    for w in words {
+        let text = display_text(&w.text, style.font.uppercase, keep_emoji);
+        if text.is_empty() || !text.chars().any(|c| is_letter(c) || is_digit_char(c)) {
+            if let Some(prev) = cap_words.last_mut() {
+                if !text.is_empty() {
+                    prev.text = format!("{} {text}", prev.text);
+                    prev.end = prev.end.max(w.end);
+                }
+            }
+            continue;
+        }
+        let Some(token) = analysis.tokens.get(w.token_idx) else {
+            continue;
+        };
+        let mut emph = token.emphasis;
+        if style.emphasis.enabled && style.emphasis.auto && !emph {
+            let bare: String = text.chars().filter(|&c| is_letter(c) || is_digit_char(c)).collect();
+            emph = auto_emphasis(&bare);
+        }
+        if !style.emphasis.enabled {
+            emph = false;
+        }
+        cap_words.push(CapWord {
+            text,
+            start: w.start,
+            end: w.end,
+            sentence_idx: token.sentence_idx,
+            emphasis: emph,
+        });
+    }
+
+    let mut eff_style = style.clone();
+    let all_text: String = cap_words.iter().map(|w| w.text.as_str()).collect();
+    if eff_style.font.letter_spacing != 0.0 && all_text.chars().any(is_combining_mark) {
+        eff_style.font.letter_spacing = 0.0;
+    }
+
+    let mut warnings = Vec::new();
+    let lacking = missing_glyphs(parsed_face.as_ref(), &all_text);
+    if !lacking.is_empty() {
+        let sample = lacking
+            .iter()
+            .take(8)
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut hint = String::new();
+        if lacking.iter().any(|&c| ('\u{0900}'..='\u{097F}').contains(&c)) {
+            hint.push_str(" Try Noto Sans Devanagari.");
+        }
+        if lacking.iter().any(|&c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+            hint.push_str(" Try Noto Sans Tamil.");
+        }
+        if lacking.iter().any(|&c| ('\u{0400}'..='\u{04FF}').contains(&c)) {
+            hint.push_str(" Try Montserrat for Russian text.");
+        }
+        warnings.push(format!("{} can't show these characters: {sample}.{hint}", font.name));
+    }
+
+    let pad = if eff_style.highlight.bg_box {
+        eff_style.highlight.box_padding as f64
+    } else {
+        0.0
+    };
+    let grow = (if eff_style.highlight.mode != "none" {
+        eff_style.highlight.scale
+    } else {
+        1.0
+    })
+    .max(if eff_style.emphasis.enabled {
+        eff_style.emphasis.scale
+    } else {
+        1.0
+    });
+    let fsize = eff_style.font.size as f64;
+    let spacing = eff_style.font.letter_spacing;
+    let space = measure_text_px(
+        parsed_face.as_ref(),
+        fsize,
+        spacing,
+        if pad > 0.0 { "  " } else { " " },
+    );
+    // Precompute every word width once (O(N), no repeated font parsing).
+    let pre_widths: Vec<f64> = cap_words
+        .iter()
+        .map(|w| measure_text_px(parsed_face.as_ref(), fsize, spacing, &w.text) * grow + 2.0 * pad)
+        .collect();
+
+    let (x, an, room) = fmt.anchor_x(&eff_style.layout.align_x, eff_style.layout.offset_x)?;
+    let y = fmt.position_y(&eff_style.layout.position, eff_style.layout.offset_y)?;
+
+    // Chunk words by index into cap_words / pre_widths.
+    let wpc = eff_style.layout.words_per_chunk.max(1);
+    let max_lines = eff_style.layout.max_lines.max(1);
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    for (idx, w) in cap_words.iter().enumerate() {
+        if let Some(&prev_idx) = cur.last() {
+            let prev = &cap_words[prev_idx];
+            let mut trial_w: Vec<f64> = cur.iter().map(|&k| pre_widths[k]).collect();
+            trial_w.push(pre_widths[idx]);
+            let fits = fit_lines(&trial_w, space, room, max_lines).is_some();
+            if w.sentence_idx != prev.sentence_idx
+                || (w.start - prev.end) > 0.35
+                || cur.len() >= wpc
+                || !fits
+            {
+                groups.push(cur);
+                cur = Vec::new();
+            }
+        }
+        cur.push(idx);
+        if wpc > 1 && cur.len() >= 2 {
+            let last_t = cap_words[*cur.last().unwrap()]
+                .text
+                .trim_end_matches(['"', '\'', '”', '’', ')', ']']);
+            if last_t.ends_with([',', ';', ':', '—', '–']) {
+                groups.push(cur);
+                cur = Vec::new();
+            }
+        }
+    }
+    if !cur.is_empty() {
+        groups.push(cur);
+    }
+
+    // Orphan-word merging: glue a lone short word (<= 3 word chars) onto an adjacent group if it fits.
+    if wpc > 1 {
+        let mut gi = 0usize;
+        while gi < groups.len() {
+            if groups[gi].len() == 1 {
+                let widx = groups[gi][0];
+                let gw = &cap_words[widx];
+                let word_chars = gw
+                    .text
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || *c == '_')
+                    .count();
+                if word_chars <= 3 {
+                    let prev_ok = gi > 0 && {
+                        let prev_last = &cap_words[*groups[gi - 1].last().unwrap()];
+                        prev_last.sentence_idx == gw.sentence_idx
+                            && gw.start - prev_last.end <= 0.35
+                            && {
+                                let mut tw: Vec<f64> =
+                                    groups[gi - 1].iter().map(|&k| pre_widths[k]).collect();
+                                tw.push(pre_widths[widx]);
+                                fit_lines(&tw, space, room, max_lines).is_some()
+                            }
+                    };
+                    if prev_ok {
+                        groups[gi - 1].push(widx);
+                        groups.remove(gi);
+                        continue;
+                    }
+                    let next_ok = gi + 1 < groups.len() && {
+                        let next_first = &cap_words[groups[gi + 1][0]];
+                        next_first.sentence_idx == gw.sentence_idx
+                            && next_first.start - gw.end <= 0.35
+                            && {
+                                let mut tw = Vec::with_capacity(groups[gi + 1].len() + 1);
+                                tw.push(pre_widths[widx]);
+                                tw.extend(groups[gi + 1].iter().map(|&k| pre_widths[k]));
+                                fit_lines(&tw, space, room, max_lines).is_some()
+                            }
+                    };
+                    if next_ok {
+                        groups[gi + 1].insert(0, widx);
+                        groups.remove(gi);
+                        continue;
+                    }
+                }
+            }
+            gi += 1;
+        }
+    }
+
+    let mut chunks = Vec::with_capacity(groups.len());
+    for g_indices in groups {
+        let ws: Vec<f64> = g_indices.iter().map(|&k| pre_widths[k]).collect();
+        let lines = fit_lines(&ws, space, room, max_lines)
+            .unwrap_or_else(|| vec![(0..g_indices.len()).collect()]);
+        let g: Vec<CapWord> = g_indices.iter().map(|&k| cap_words[k].clone()).collect();
+        let start = g[0].start;
+        let end = g.last().unwrap().end;
+        let sidx = g[0].sentence_idx;
+        chunks.push(CaptionChunk {
+            words: g,
+            lines,
+            start,
+            end,
+            sentence_idx: sidx,
+        });
+    }
+    for i in 0..chunks.len() {
+        let nxt = chunks.get(i + 1).map(|c| c.start);
+        let mut end = chunks[i].words.last().unwrap().end + 0.15;
+        if end - chunks[i].start < 0.4 {
+            end = chunks[i].start + 0.4;
+        }
+        if let Some(ns) = nxt {
+            end = end.min(ns);
+        }
+        chunks[i].end = end.max(chunks[i].start + 0.05);
+    }
+
+    Ok(CaptionResult { ass: String::new(), chunks, font, warnings })
 }
