@@ -278,3 +278,228 @@ pub struct SynthesisResult {
     pub speed: f64,
     pub pause_scale: f64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DurationConfig {
+    #[serde(default)]
+    pub target_seconds: Option<f64>,
+    #[serde(default)]
+    pub option: Option<String>,
+    #[serde(default)]
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub pause_scale: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptionsConfig {
+    #[serde(default = "default_preset")]
+    pub preset: String,
+    #[serde(default)]
+    pub overrides: HashMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub font: Option<String>,
+    #[serde(default)]
+    pub keep_emoji: bool,
+}
+
+fn default_preset() -> String {
+    "bold-pop".to_string()
+}
+
+impl Default for CaptionsConfig {
+    fn default() -> Self {
+        Self {
+            preset: default_preset(),
+            overrides: HashMap::new(),
+            font: None,
+            keep_emoji: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackgroundConfig {
+    #[serde(rename = "type", default = "default_solid")]
+    pub kind: String,
+    #[serde(default = "default_bg_color")]
+    pub color: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub blur: f64,
+    #[serde(default)]
+    pub darken: f64,
+}
+
+fn default_solid() -> String {
+    "solid".to_string()
+}
+fn default_bg_color() -> String {
+    "#101010".to_string()
+}
+
+impl Default for BackgroundConfig {
+    fn default() -> Self {
+        Self {
+            kind: default_solid(),
+            color: default_bg_color(),
+            path: None,
+            blur: 0.0,
+            darken: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportConfig {
+    #[serde(default = "default_mp4")]
+    pub video: String,
+    #[serde(default)]
+    pub fps: Option<u32>,
+    #[serde(default)]
+    pub loudness_lufs: Option<f64>,
+    #[serde(default = "default_balanced")]
+    pub quality: String,
+}
+
+fn default_mp4() -> String {
+    "mp4".to_string()
+}
+fn default_balanced() -> String {
+    "balanced".to_string()
+}
+
+impl Default for ExportConfig {
+    fn default() -> Self {
+        Self {
+            video: default_mp4(),
+            fps: None,
+            loudness_lufs: None,
+            quality: default_balanced(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgressEvent {
+    pub stage: String,
+    pub fraction: f64,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub detail: HashMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectConfig {
+    #[serde(default = "default_version")]
+    pub narrareel_version: String,
+    pub script: String,
+    #[serde(default)]
+    pub duration: DurationConfig,
+    #[serde(default)]
+    pub voice: VoiceSelection,
+    #[serde(default = "default_format")]
+    pub format: String,
+    #[serde(default)]
+    pub captions: CaptionsConfig,
+    #[serde(default)]
+    pub background: BackgroundConfig,
+    #[serde(default)]
+    pub export: ExportConfig,
+}
+
+fn default_version() -> String {
+    crate::VERSION.to_string()
+}
+fn default_format() -> String {
+    "reels".to_string()
+}
+
+impl ProjectConfig {
+    /// Enforce Pydantic-equivalent bounds and auto-promote transparent `mp4` -> `webm`.
+    pub fn normalize_and_validate(&mut self) -> Result<()> {
+        self.voice.validate()?;
+        if let Some(t) = self.duration.target_seconds {
+            if !t.is_finite() || t <= 0.0 {
+                return Err(NarraReelError::Script(
+                    "Target duration must be greater than zero.".to_string(),
+                ));
+            }
+        }
+        if let Some(sp) = self.duration.speed {
+            if !(0.5..=2.0).contains(&sp) {
+                return Err(NarraReelError::Script(
+                    "Duration speed must be between 0.5 and 2.0.".to_string(),
+                ));
+            }
+        }
+        if let Some(ref opt) = self.duration.option {
+            if !matches!(opt.as_str(), "edit_script" | "adjust_delivery" | "speed_only") {
+                return Err(NarraReelError::Script(format!(
+                    "Invalid duration option '{opt}'. Use edit_script, adjust_delivery or speed_only."
+                )));
+            }
+        }
+        if let Some(sc) = self.duration.pause_scale {
+            if !sc.is_finite() || sc <= 0.0 {
+                return Err(NarraReelError::Script(
+                    "Pause scale must be greater than zero.".to_string(),
+                ));
+            }
+        }
+        if !matches!(
+            self.background.kind.as_str(),
+            "solid" | "transparent" | "image" | "video"
+        ) {
+            return Err(NarraReelError::Script(format!(
+                "Invalid background type '{}'.",
+                self.background.kind
+            )));
+        }
+        if self.background.kind == "solid" {
+            crate::captions::parse_hex(&self.background.color)?;
+        }
+        if !(0.0..=60.0).contains(&self.background.blur) {
+            return Err(NarraReelError::Script(
+                "Background blur must be between 0 and 60.".to_string(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.background.darken) {
+            return Err(NarraReelError::Script(
+                "Background darken must be between 0 and 1.".to_string(),
+            ));
+        }
+        if !matches!(self.export.video.as_str(), "mp4" | "webm" | "mov") {
+            return Err(NarraReelError::Script(format!(
+                "Invalid export container '{}'. Use mp4, webm or mov.",
+                self.export.video
+            )));
+        }
+        if !matches!(self.export.quality.as_str(), "fast" | "balanced" | "high") {
+            return Err(NarraReelError::Script(format!(
+                "Invalid export quality '{}'. Use fast, balanced or high.",
+                self.export.quality
+            )));
+        }
+        if let Some(fps) = self.export.fps {
+            if !(10..=60).contains(&fps) {
+                return Err(NarraReelError::Script(
+                    "Export FPS must be between 10 and 60.".to_string(),
+                ));
+            }
+        }
+        if let Some(lufs) = self.export.loudness_lufs {
+            if !(-30.0..=-6.0).contains(&lufs) {
+                return Err(NarraReelError::Script(
+                    "Loudness target must be between -30 and -6 LUFS.".to_string(),
+                ));
+            }
+        }
+        if self.background.kind == "transparent" && self.export.video == "mp4" {
+            self.export.video = "webm".to_string();
+        }
+        Ok(())
+    }
+}
