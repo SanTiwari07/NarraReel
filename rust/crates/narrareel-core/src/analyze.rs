@@ -25,6 +25,8 @@ static URL_RE: Lazy<Regex> = Lazy::new(|| {
 static SPACES_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[ \t]+").unwrap());
 static BLANK_LINES_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
 static NON_WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\S+").unwrap());
+static LIST_NUM_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d+\.$").unwrap());
+
 pub fn normalize_text(raw: &str) -> String {
     let nfc: String = raw.nfc().collect();
     let lf = nfc
@@ -155,6 +157,23 @@ fn split_line(line: &str) -> Vec<(usize, usize)> {
                 && !nxt.map(|c| c.is_uppercase()).unwrap_or(false)
             {
                 continue;
+            }
+            let initial = word
+                .trim_end_matches(['"', '\'', '”', '’', ')', ']', '»']);
+            let mut ichars = initial.chars();
+            if let (Some(c0), Some('.'), None) = (ichars.next(), ichars.next(), ichars.next()) {
+                if c0.is_alphabetic()
+                    && c0.is_uppercase()
+                    && nxt.map(|c| c.is_uppercase()).unwrap_or(false)
+                {
+                    continue; // initials: "J. K. Rowling", "А. С. Пушкин"
+                }
+            }
+            let prefix_blank = ws
+                .map(|i| i < start || line[start..=i].trim().is_empty())
+                .unwrap_or(true);
+            if LIST_NUM_RE.is_match(&word_l) && prefix_blank && nxt.is_some() {
+                continue; // list marker: "1. First"
             }
         }
         spans.push((start, end));
