@@ -799,6 +799,21 @@ struct VoicesQuery {
 }
 
 #[derive(Deserialize)]
+struct FontsQuery {
+    tag: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FontPreviewQuery {
+    #[serde(default = "default_preview_text")]
+    text: String,
+}
+
+fn default_preview_text() -> String {
+    "THIS IS YOUR CAPTION".to_string()
+}
+
+#[derive(Deserialize)]
 struct FoldersQuery {
     path: Option<String>,
 }
@@ -908,6 +923,21 @@ impl FileDownloadQuery {
             Some("1" | "true" | "yes" | "on")
         )
     }
+}
+
+#[derive(Deserialize)]
+struct StylePresetRequest {
+    name: String,
+    #[serde(default = "default_bold_pop")]
+    preset: String,
+    #[serde(default)]
+    overrides: HashMap<String, Value>,
+    #[serde(default)]
+    font: Option<String>,
+}
+
+fn default_bold_pop() -> String {
+    "bold-pop".to_string()
 }
 
 // ------------------------------------------------------------------ Auth, Demo & Helpers
@@ -1755,6 +1785,117 @@ async fn preview_frame_route(
     .await
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
     Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
+}
+
+// ------------------------------------------------------------------ Fonts, Styles, Formats & Uploads
+
+async fn list_fonts_route(
+    ApiQuery(q): ApiQuery<FontsQuery>,
+) -> ApiResult<Json<Vec<captions::FontInfo>>> {
+    let tag = q.tag;
+    let fonts = tokio::task::spawn_blocking(move || captions::list_fonts(tag.as_deref()))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(fonts))
+}
+
+async fn font_preview_route(
+    State(state): State<AppState>,
+    AxumPath(font_id): AxumPath<String>,
+    ApiQuery(q): ApiQuery<FontPreviewQuery>,
+) -> ApiResult<Response> {
+    if q.text.chars().count() > 80 {
+        return Err(ApiError::unprocessable(
+            "ValidationError",
+            "Preview text must be at most 80 characters.",
+        ));
+    }
+    let backend = Arc::clone(&state.backend);
+    let (_, png) = tokio::task::spawn_blocking(move || {
+        backend.call_op(
+            json!({"op": "font_preview", "font_id": font_id, "text": q.text}),
+            None,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("max-age=86400"),
+            ),
+        ],
+        png,
+    )
+        .into_response())
+}
+
+async fn upload_font_route(mut multipart: Multipart) -> ApiResult<Json<captions::FontInfo>> {
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::unprocessable("ValidationError", e.to_string()))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let orig_name = field.file_name().unwrap_or("font.ttf").to_string();
+        let data = read_multipart_limited(
+            &mut field,
+            MAX_FONT_BYTES,
+            "That font file is larger than 10 MB.",
+        )
+        .await?;
+        let info = tokio::task::spawn_blocking(move || captions::add_user_font(&data, &orig_name))
+            .await
+            .map_err(|e| {
+                ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string())
+            })??;
+        return Ok(Json(info));
+    }
+    Err(ApiError::unprocessable("ValidationError", "Missing font file."))
+}
+
+async fn list_styles_route() -> ApiResult<Json<Vec<captions::CaptionStyle>>> {
+    let styles = tokio::task::spawn_blocking(captions::list_styles)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(styles))
+}
+
+async fn save_style_route(
+    ApiJson(req): ApiJson<StylePresetRequest>,
+) -> ApiResult<Json<captions::CaptionStyle>> {
+    let trimmed = req.name.trim().to_string();
+    if trimmed.is_empty() || trimmed.chars().count() > 60 {
+        return Err(ApiError::unprocessable(
+            "StyleError",
+            "Style name must be 1 to 60 characters.",
+        ));
+    }
+    let saved = tokio::task::spawn_blocking(move || -> narrareel_core::error::Result<captions::CaptionStyle> {
+        let mut style =
+            captions::resolve_style(&req.preset, Some(&req.overrides), req.font.as_deref())?;
+        style.name = trimmed;
+        let path = captions::save_user_style(&style)?;
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("custom-style");
+        captions::get_style(stem)
+    })
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(saved))
+}
+
+async fn list_formats_route() -> ApiResult<Json<Vec<captions::VideoFormat>>> {
+    let formats = tokio::task::spawn_blocking(captions::list_formats)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ServerError", e.to_string()))??;
+    Ok(Json(formats))
 }
 
 async fn recent_jobs_route(
