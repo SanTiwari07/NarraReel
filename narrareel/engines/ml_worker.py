@@ -101,3 +101,49 @@ def main() -> None:
             format="%(levelname)s %(name)s: %(message)s",
         )
     align_available = importlib.util.find_spec("faster_whisper") is not None
+
+    while True:
+        raw_line = wire_in.readline()
+        if not raw_line:
+            break
+        if not raw_line.strip():
+            continue
+        try:
+            req = json.loads(raw_line.decode("utf-8"))
+        except Exception as exc:
+            send_error(ValueError(f"Invalid JSON frame: {exc}"))
+            continue
+
+        # Always drain any attached binary payload FIRST so framing can never desync.
+        in_bytes = int(req.get("pcm_bytes") or req.get("bin_bytes") or 0)
+        raw_payload = b""
+        if in_bytes > 0:
+            got = _read_exact(wire_in, in_bytes)
+            if got is None:
+                send(
+                    {
+                        "ok": False,
+                        "error": "Truncated binary payload.",
+                        "error_type": "EngineError",
+                    }
+                )
+                return
+            raw_payload = got
+
+        op = req.get("op")
+        if op == "shutdown":
+            try:
+                personal.shutdown()
+            finally:
+                send({"ok": True, "shutdown": True})
+            return
+
+        if op == "ping":
+            send({"ok": True, "protocol": 1, "align_available": align_available})
+            continue
+
+        send({"ok": False, "error": f"Unknown op: {op!r}", "error_type": "ScriptError"})
+
+
+if __name__ == "__main__":
+    main()

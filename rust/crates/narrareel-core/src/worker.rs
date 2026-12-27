@@ -78,3 +78,137 @@ pub struct SentenceAudio {
     pub engine_version: String,
     pub voice_key: String,
 }
+
+// ------------------------------------------------------------------ Persistent Python ML sidecar
+
+enum RoundtripErr {
+    App(NarraReelError),
+    Transport(NarraReelError),
+}
+
+fn map_worker_error(err_type: &str, msg: String) -> NarraReelError {
+    match err_type {
+        "EngineUnavailable" => NarraReelError::EngineUnavailable(msg),
+        "DependencyMissing" => NarraReelError::DependencyMissing(msg, String::new()),
+        "ScriptError" | "ValidationError" | "ValueError" | "StorageError" => {
+            NarraReelError::Script(msg)
+        }
+        "FontError" => NarraReelError::Font(msg),
+        "VoiceProfileError" => NarraReelError::VoiceProfile(msg),
+        "FFmpegError" => NarraReelError::FFmpeg(msg),
+        "Forbidden" => NarraReelError::Forbidden(msg),
+        "JobCancelled" => NarraReelError::Cancelled,
+        _ => NarraReelError::Engine(msg),
+    }
+}
+
+pub struct MlWorker {
+    child: Child,
+    stdin: Option<BufWriter<ChildStdin>>,
+    stdout: BufReader<ChildStdout>,
+    align_available: bool,
+}
+
+impl MlWorker {
+    fn roundtrip(
+        &mut self,
+        req: &Value,
+        extra_bytes: Option<&[u8]>,
+        mut on_progress: Option<&mut dyn FnMut(f64, String)>,
+    ) -> std::result::Result<(Value, Vec<u8>), RoundtripErr> {
+        let stdin = self.stdin.as_mut().ok_or_else(|| {
+            RoundtripErr::Transport(NarraReelError::Engine("ML worker stdin closed.".into()))
+        })?;
+        let line = serde_json::to_string(req)
+            .map_err(|e| RoundtripErr::App(NarraReelError::Json(e)))?;
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| {
+                if let Some(payload) = extra_bytes {
+                    stdin.write_all(payload)
+                } else {
+                    Ok(())
+                }
+            })
+            .and_then(|_| stdin.flush())
+            .map_err(|e| {
+                RoundtripErr::Transport(NarraReelError::Engine(format!(
+                    "ML worker write failed: {e}"
+                )))
+            })?;
+
+        loop {
+            let mut resp_line = String::new();
+            let n = self.stdout.read_line(&mut resp_line).map_err(|e| {
+                RoundtripErr::Transport(NarraReelError::Engine(format!(
+                    "ML worker read failed: {e}"
+                )))
+            })?;
+            if n == 0 {
+                return Err(RoundtripErr::Transport(NarraReelError::Engine(
+                    "ML worker exited unexpectedly.".to_string(),
+                )));
+            }
+            let header: Value = serde_json::from_str(resp_line.trim()).map_err(|e| {
+                RoundtripErr::Transport(NarraReelError::Engine(format!(
+                    "ML worker sent invalid header ({e}): {resp_line}"
+                )))
+            })?;
+
+            // Intermediate progress frame for long-running ops (prepare/install/storage_set).
+            if header
+                .get("progress")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                let frac = header
+                    .get("fraction")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let msg = header
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(cb) = on_progress.as_deref_mut() {
+                    cb(frac, msg);
+                }
+                continue;
+            }
+
+            let pcm_bytes_u64 = header
+                .get("pcm_bytes")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            if pcm_bytes_u64 > MAX_PCM_BYTES as u64 {
+                return Err(RoundtripErr::Transport(NarraReelError::Engine(format!(
+                    "ML worker binary frame too large ({pcm_bytes_u64} bytes)."
+                ))));
+            }
+            let pcm_bytes = pcm_bytes_u64 as usize;
+            let mut pcm = vec![0u8; pcm_bytes];
+            if pcm_bytes > 0 {
+                self.stdout.read_exact(&mut pcm).map_err(|e| {
+                    RoundtripErr::Transport(NarraReelError::Engine(format!(
+                        "ML worker binary frame truncated: {e}"
+                    )))
+                })?;
+            }
+            if !header.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let msg = header
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("ML worker returned an error.")
+                    .to_string();
+                let err_type = header
+                    .get("error_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("EngineError");
+                return Err(RoundtripErr::App(map_worker_error(err_type, msg)));
+            }
+            return Ok((header, pcm));
+        }
+    }
+
+}
